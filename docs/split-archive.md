@@ -62,6 +62,7 @@ checksum is written into it, so it does not depend on the `.sha256` files.
 | --- | --- |
 | `--load` | after restoring, run `podman load -i` (or `docker load -i` when there is no podman) |
 | `--install` | OpenShift Admin Toolkit archives only: `--load`, then install the `openshift-admin` command and its systemd user service for the user running the script (see [openshift-admin.md](openshift-admin.md)); run it again for a new version |
+| `--install` | opencode Shared Terminal archives: run `install-host.sh` with sudo, which loads the image and sets up the shared container, the `opencode` command and the group (see [opencode.md](opencode.md)); `--users "A B"` adds users to the group |
 | `--remove-parts` | delete the parts once the archive is restored and verified |
 | `--force` | replace an existing archive of the same name that does not match |
 | `--dir DIR` | where the parts are and the archive goes (default: the script's directory) |

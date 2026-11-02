@@ -106,13 +106,17 @@ def current_manifest(build: Build) -> dict | None:
 
 
 def _host_install(build: Build) -> str | None:
-    """"openshift-admin" for an OpenShift Admin Toolkit build: --install sets up its command."""
-    from layersmith.services.builds import openshift_recipe
+    """What --install sets up on the receiving host: "openshift-admin", "opencode" or nothing."""
+    from layersmith.services.builds import opencode_recipe, openshift_recipe
 
     try:
-        return "openshift-admin" if openshift_recipe(build.spec) else None
+        if openshift_recipe(build.spec):
+            return "openshift-admin"
+        if opencode_recipe(build.spec):
+            return "opencode"
     except Exception:  # a saved request this LayerSmith no longer offers: restore and load still work
         return None
+    return None
 
 
 def downloads(manifest: dict) -> list[dict]:
@@ -472,37 +476,72 @@ fi
 @@INSTALL_RUN@@"""
 
 
-#: What `--install` adds for an OpenShift Admin Toolkit archive. The installer
-#: is embedded whole, so the parts and this one script are all a host needs.
-OPENSHIFT_INSTALL = {
-    "@@INSTALL_USAGE@@": "#   ./assemble-image.sh --install  ... load, then the openshift-admin command (a shell in an\n"
-                         "#                                  always-running container); the same again for a new version\n",
-    "@@INSTALL_OPTION@@": "#   --install       --load, then install openshift-admin for this user (rootless, no sudo)\n",
-    "@@INSTALL_CASE@@": "    --install) load=1 install=1 ;;\n",
-    "@@INSTALL_EXIT@@": ", 7 install failed",
+#: What `--install` adds, per kind of archive. The installer is embedded whole,
+#: so the parts and this one script are all a host needs.
+INSTALL_TEXT = {
+    "openshift-admin": {
+        "@@INSTALL_USAGE@@": "#   ./assemble-image.sh --install  ... load, then the openshift-admin command (a shell in an\n"
+                             "#                                  always-running container); the same again for a new version\n",
+        "@@INSTALL_OPTION@@": "#   --install       --load, then install openshift-admin for this user (rootless, no sudo)\n",
+        "@@INSTALL_CASE@@": "    --install) load=1 install=1 ;;\n",
+        "@@INSTALL_EXIT@@": ", 7 install failed",
+    },
+    "opencode": {
+        "@@INSTALL_USAGE@@": "#   ./assemble-image.sh --install  ... then install the shared opencode container and the\n"
+                             "#                                  opencode command for every user (sudo); the same again for a new version\n",
+        "@@INSTALL_OPTION@@": "#   --install       run install-host.sh with sudo: load the image, systemd unit, `opencode` for users\n"
+                              "#   --users \"A B\"   with --install: add these users to the opencode group\n",
+        "@@INSTALL_CASE@@": "    --install) install=1 ;;\n"
+                            "    --users) [ $# -ge 2 ] || { echo \"--users needs a list\" >&2; exit 1; }; users=$2; shift ;;\n",
+        "@@INSTALL_EXIT@@": ", 7 install failed",
+    },
 }
+INSTALL_KEYS = tuple(INSTALL_TEXT["opencode"])
 
 
-def _install_run(image: str) -> str:
-    from layersmith.openshift import host
+def _embedded(installer: str) -> str:
+    return ("  IFS= read -r -d '' INSTALLER <<'LAYERSMITH_INSTALL_HOST' || true\n"
+            f"{installer.rstrip(chr(10))}\n"
+            "LAYERSMITH_INSTALL_HOST\n")
 
+
+def _install_run(kind: str, image: str, archive: str) -> str:
+    if kind == "openshift-admin":
+        from layersmith.openshift import host
+
+        return ("\nif [ \"$install\" = 1 ]; then\n"
+                "  [ \"$runtime\" = podman ] || { echo \"--install needs podman\" >&2; exit 7; }\n"
+                f"{_embedded(host.installer(image))}"
+                "  echo\n"
+                "  bash -c \"$INSTALLER\" install-host.sh --image \"$IMAGE\" || exit 7\n"
+                "elif [ \"$load\" = 1 ]; then\n"
+                "  echo\n"
+                "  echo \"Next: ./assemble-image.sh --install sets up the openshift-admin command (a shell in the container).\"\n"
+                "fi\n")
+    from layersmith.opencode import render
+
+    # The shared container runs as root (systemd unit, sudo rule, group), so the
+    # installer runs as root and loads the image into root's storage itself.
     return ("\nif [ \"$install\" = 1 ]; then\n"
-            "  [ \"$runtime\" = podman ] || { echo \"--install needs podman\" >&2; exit 7; }\n"
-            "  IFS= read -r -d '' INSTALLER <<'LAYERSMITH_INSTALL_HOST' || true\n"
-            f"{host.installer(image)}"
-            "LAYERSMITH_INSTALL_HOST\n"
+            f"{_embedded(render.install_script(image, archive))}"
+            "  as_root=()\n"
+            "  [ \"$(id -u)\" = 0 ] || as_root=(sudo)\n"
+            "  set -- --archive \"$PWD/$ARCHIVE\" --image \"$IMAGE\"\n"
+            "  [ -n \"${users-}\" ] && set -- \"$@\" --users \"$users\"\n"
             "  echo\n"
-            "  bash -c \"$INSTALLER\" install-host.sh --image \"$IMAGE\" || exit 7\n"
-            "elif [ \"$load\" = 1 ]; then\n"
+            "  echo \"+ ${as_root[*]-} bash install-host.sh $*\"\n"
+            "  \"${as_root[@]}\" bash -c \"$INSTALLER\" install-host.sh \"$@\" || exit 7\n"
+            "else\n"
             "  echo\n"
-            "  echo \"Next: ./assemble-image.sh --install sets up the openshift-admin command (a shell in the container).\"\n"
+            "  echo \"Next: ./assemble-image.sh --install (sudo) sets up the shared opencode container and the opencode command.\"\n"
             "fi\n")
 
 
 def assemble_script(manifest: dict) -> str:
     image = manifest.get("image_ref") or ""
     quote = shlex.quote
-    openshift = manifest.get("host_install") == "openshift-admin" and bool(image)
+    kind = manifest.get("host_install") if image else None
+    kind = kind if kind in INSTALL_TEXT else None
     values = {
         "@@VERSION@@": config.VERSION,
         "@@ARCHIVE@@": manifest["archive"],
@@ -514,8 +553,8 @@ def assemble_script(manifest: dict) -> str:
         "@@PART_NAMES@@": "\n".join(f"  {quote(part['name'])}" for part in manifest["parts"]),
         "@@PART_SIZES@@": "\n".join(f"  {int(part['size'])}" for part in manifest["parts"]),
         "@@PART_SHA256@@": "\n".join(f"  {quote(part['sha256'])}" for part in manifest["parts"]),
-        **(OPENSHIFT_INSTALL if openshift else dict.fromkeys(OPENSHIFT_INSTALL, "")),
-        "@@INSTALL_RUN@@": _install_run(image) if openshift else "",
+        **(INSTALL_TEXT[kind] if kind else dict.fromkeys(INSTALL_KEYS, "")),
+        "@@INSTALL_RUN@@": _install_run(kind, image, manifest["archive"]) if kind else "",
     }
     text = SCRIPT
     for key, value in values.items():

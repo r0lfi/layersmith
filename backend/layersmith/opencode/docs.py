@@ -16,6 +16,7 @@ def commands(recipe: dict, image_ref: str, archive: str) -> dict:
         "install": f"sudo bash {INSTALLER} --archive {archive}",
         "install_users": f"sudo bash {INSTALLER} --archive {archive} --users \"alice bob\"",
         "update": f"sudo bash {INSTALLER} --archive {archive}",
+        "assemble_install": "./assemble-image.sh --install --users \"alice bob\"",
         "extract_installer": (f"podman run --rm --entrypoint cat {image_ref} "
                               f"/usr/local/share/opencode/host/{INSTALLER} > {INSTALLER}"),
         "load": f"podman load -i {archive}",
@@ -100,6 +101,10 @@ Bring `{archive}`, `{archive}.sha256` and `{INSTALLER}` to the host, then:
 Options: `--mounts "/home /srv/projects"` (directories to share), `--group NAME`,
 `--users "alice bob"`, `--runtime docker`, `--image REF`, `--no-start`,
 `--uninstall`. Podman is used when it is installed, otherwise Docker.
+
+A split download (parts under 1 GB) does all of it in one step:
+`{c['assemble_install']}` restores and verifies the archive, then runs the
+installer with sudo. The same again with a new version updates it.
 
 If you only carried the archive: `{c['load']}`, then
 `{c['extract_installer']}`.

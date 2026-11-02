@@ -130,6 +130,10 @@ Options: `--mounts "/home /srv/projects"`, `--group NAME`, `--users "A B"`,
 image and the host files, keeps `container.conf` and the site settings, and
 restarts the container (open sessions end; their history is kept).
 
+A [split download](split-archive.md): `./assemble-image.sh --install --users "alice bob"`
+restores and verifies the archive, then runs this installer with sudo (it loads
+the image into root's container storage itself). Run it again for a new version.
+
 Only the archive at hand? `podman load -i opencode-1.0.0.tar`, then
 `podman run --rm --entrypoint cat localhost/opencode:1.0.0
 /usr/local/share/opencode/host/install-host.sh > install-host.sh`.

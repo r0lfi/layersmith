@@ -863,6 +863,7 @@ export interface OpencodeCommands {
   install: string;
   install_users: string;
   update: string;
+  assemble_install: string;
   extract_installer: string;
   load: string;
   add_user: string;

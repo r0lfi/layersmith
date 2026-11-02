@@ -225,3 +225,39 @@ def test_other_split_archives_have_no_install(client, tmp_path):  # noqa: F811
     directory = download_all(client, build_id, split(client, build_id), tmp_path / "transfer")
     assert "--install" not in assemble(directory, "--help").stdout
     assert assemble(directory, "--install").returncode == 1
+
+
+# ------------------------------------------------------------ opencode: assemble-image.sh --install
+
+def test_opencode_assemble_install_runs_the_installer_as_root(client, fake_host):  # noqa: F811
+    from tests.test_opencode import OpencodeBackend
+    from tests.test_opencode import create_and_build as create_opencode
+
+    client.state["build_service"].backend = OpencodeBackend()
+    _, build_id = create_opencode(client)
+    _small_export(client, build_id)
+    directory = download_all(client, build_id, split(client, build_id), fake_host["tmp"] / "transfer")
+    help_text = assemble(directory, "--help").stdout
+    assert "--install" in help_text and "--users" in help_text
+    # A fake sudo records what it would run as root: the opencode installer, never a user-level load.
+    fake_sudo = fake_host["tmp"] / "fakebin" / "sudo"
+    fake_sudo.write_text('#!/bin/bash\n{ printf "sudo"; printf " [%s]" "$1" "$2"; shift 2; '
+                         'printf " <installer>"; shift; printf " %s" "$@"; echo; } >> "$FAKE_LOG"\n')
+    fake_sudo.chmod(0o755)
+    env = {**os.environ, "HOME": str(fake_host["home"]), "FAKE_LOG": str(fake_host["log"]),
+           "PATH": f"{fake_host['tmp']}/fakebin:/usr/bin:/bin"}
+    result = assemble(directory, "--install", "--users", "alice bob", env=env)
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = fake_host["calls"]()
+    assert not any(c.startswith("podman load") for c in calls)  # root's storage, loaded by the installer
+    assert calls == [f"sudo [bash] [-c] <installer> install-host.sh --archive {directory}/opencode-1.0.0.tar "
+                     "--image localhost/opencode:1.0.0 --users alice bob"]
+    script = (directory / "assemble-image.sh").read_text()
+    assert "/etc/sudoers.d/opencode-container" in script and "openshift-admin" not in script
+    # The embedded installer is the real one: run without root, it stops at its own root check.
+    real = fake_host["tmp"] / "fakebin" / "sudo"
+    real.write_text('#!/bin/bash\nexec "$@"\n')
+    failed = assemble(directory, "--install", env=env)
+    assert failed.returncode == 7 and "run as root" in failed.stderr
+    # Without --install it only restores, and says how to install.
+    assert "assemble-image.sh --install (sudo)" in assemble(directory, env=env).stdout

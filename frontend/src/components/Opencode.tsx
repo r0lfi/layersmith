@@ -78,6 +78,8 @@ export function OpencodePanel({ build }: { build: Build }) {
             <span className="mono">--users "alice bob"</span>, <span className="mono">--runtime docker</span>.{" "}
             <a href={api.opencodeFileUrl(build.id, "README.md")}>README.md</a>
           </p>
+          <p className="faint">A split download (parts under 1 GB) restores, verifies and installs in one step:</p>
+          <CodeBlock code={c.assemble_install} />
           <h4>Give people access, then they just type opencode</h4>
           <CodeBlock code={`${c.add_user}\n\n# as alice:\n${c.use}`} />
           <p className="faint">
