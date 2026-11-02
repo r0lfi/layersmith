@@ -61,6 +61,8 @@ oa_namespace() {
 }
 
 # oa_is_prod [CONTEXT [SERVER]]: true when the context name or API server matches the production pattern.
+# CONTEXT and SERVER are optional, so callers may pass none.
+# shellcheck disable=SC2120
 oa_is_prod() {
   local ctx=${1-$(oa_context)} server=${2-$(oa_server)}
   [ -n "$ctx$server" ] || return 1
