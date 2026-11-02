@@ -1,124 +1,213 @@
 #!/bin/bash
-# install-host.sh - the openshift-admin command for your user (rootless, no sudo).
+# install-host.sh - the shared OpenShift Admin Toolkit container on this host (run as root).
 #
-#   bash install-host.sh --archive @ARCHIVE@     load the image and install
-#   bash install-host.sh                         the image is already loaded
+#   sudo bash install-host.sh --archive @ARCHIVE@ --users "alice bob"
 #
-# Tags the image localhost/openshift-admin:current and installs:
+# Loads the image into root's container storage (no subuid/subgid needed for
+# anyone) and sets up one container that is always running, which every member
+# of the openshift-admin group enters as themselves by typing openshift-admin:
 #
-#   ~/.local/bin/openshift-admin              the command (openshift_admin is the same)
-#   ~/.config/systemd/user/openshift-admin.service   keeps the container running
+#   /usr/local/bin/openshift-admin, openshift_admin    the command users type
+#   /usr/local/libexec/openshift-admin-container/      openshift-admin-enter (via sudo), openshift-admin-container, ensure-user
+#   /etc/sudoers.d/openshift-admin-container           members of the group may run openshift-admin-enter, nothing else
+#   /etc/openshift-admin-container/container.conf      image, runtime, shared directories, network
+#   /etc/openshift-admin-container/env                 optional VAR=value lines for the container (HTTPS_PROXY ...)
+#   openshift-admin-container.service                  keeps the container running (enabled, started)
 #
-# then (re)starts the container on that image. For a new version run the same
-# again with the new archive: the tag moves, the container is recreated and
-# ~/.kube and the container's home (volume openshift-admin-home) are kept.
-# Older images stay loaded; remove them with podman rmi when you no longer need them.
+# Each user is themselves in the container, with their own home, ~/.kube and
+# oc login tokens. For a new version run the same again with the new archive:
+# the container is recreated on it, settings and everyone's homes are kept.
 #
 # Options:
-#   --archive FILE   podman load -i FILE first
-#   --image REF      the image to install (default @IMAGE@)
-#   --no-start       install, but do not (re)start the container
-#   --uninstall      remove the command and the service (images, the volume and ~/.kube are kept)
+#   --archive FILE     load the image from this archive first
+#   --image REF        the image to run (default @IMAGE@)
+#   --runtime NAME     podman or docker (default: podman if installed, else docker)
+#   --mounts "DIRS"    directories shared with the container at the same path (default /home)
+#   --group NAME       who may use openshift-admin (default openshift-admin; created if missing)
+#   --users "A B"      add these users to the group
+#   --no-start         install, but do not (re)start the container
+#   --uninstall        remove what this script installed (settings, the group and the image are kept)
+#   --personal         instead: a container for your user only, rootless, no sudo (needs subuid/subgid)
 set -euo pipefail
 
 IMAGE=@IMAGE@
 ARCHIVE=
+RUNTIME=
+MOUNTS=
+GROUP=openshift-admin
+USERS=
 START=1
 UNINSTALL=0
-CURRENT=localhost/openshift-admin:current
-BIN=$HOME/.local/bin
-UNIT_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
-UNIT=openshift-admin.service
+PERSONAL=0
+ARGS=("$@")
 
 die() { echo "install-host.sh: $*" >&2; exit 1; }
-warn() { echo "install-host.sh: $*" >&2; }
 usage() { sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"; exit "${1:-0}"; }
 
 while (($#)); do
   case $1 in
     --archive) ARCHIVE=${2:?--archive needs a file}; shift 2 ;;
     --image) IMAGE=${2:?--image needs an image reference}; shift 2 ;;
+    --runtime) RUNTIME=${2:?}; shift 2 ;;
+    --mounts) MOUNTS=${2:?}; shift 2 ;;
+    --group) GROUP=${2:?}; shift 2 ;;
+    --users) USERS=${2:-}; shift 2 ;;
     --no-start) START=0; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
+    --personal) PERSONAL=1; shift ;;
     -h | --help) usage 0 ;;
     *) echo "install-host.sh: unknown option $1" >&2; usage 64 ;;
   esac
 done
 
-[[ $(id -u) != 0 ]] || die "run this as the user who will use openshift-admin, not as root (the container is rootless)"
-command -v podman >/dev/null 2>&1 || die "podman is not installed"
-user_systemd() { command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; }
+if ((PERSONAL)); then
+  IFS= read -r -d '' PERSONAL_INSTALL <<'LAYERSMITH_PERSONAL_INSTALL' || true
+@PERSONAL@
+LAYERSMITH_PERSONAL_INSTALL
+  personal=()
+  for arg in "${ARGS[@]}"; do [[ $arg == --personal ]] || personal+=("$arg"); done
+  exec bash -c "$PERSONAL_INSTALL" install-host.sh "${personal[@]}"
+fi
 
-if [[ $UNINSTALL == 1 ]]; then
-  if user_systemd; then
-    systemctl --user disable --now "$UNIT" >/dev/null 2>&1 || true
-  fi
-  podman rm -f -t 5 openshift-admin >/dev/null 2>&1 || true
-  rm -f -- "$UNIT_DIR/$UNIT" "$BIN/openshift-admin" "$BIN/openshift_admin"
-  if user_systemd; then systemctl --user daemon-reload; fi
-  echo "Removed openshift-admin. Kept: the images, the volume openshift-admin-home and ~/.kube."
+[[ $(id -u) == 0 ]] || die "run as root (sudo bash install-host.sh ...); for a container for your user only: --personal"
+command -v systemctl >/dev/null || die "systemd is required"
+[[ $GROUP =~ ^[A-Za-z_][A-Za-z0-9._-]*$ ]] || die "invalid group name: $GROUP"
+
+CONF_DIR=/etc/openshift-admin-container
+CONF=$CONF_DIR/container.conf
+LIBEXEC=/usr/local/libexec/openshift-admin-container
+UNIT=/etc/systemd/system/openshift-admin-container.service
+SUDOERS=/etc/sudoers.d/openshift-admin-container
+
+if ((UNINSTALL)); then
+  systemctl disable --now openshift-admin-container.service 2>/dev/null || true
+  rm -f "$UNIT" "$SUDOERS" /usr/local/bin/openshift-admin /usr/local/bin/openshift_admin
+  rm -rf "$LIBEXEC"
+  systemctl daemon-reload
+  echo "Removed. Kept: $CONF_DIR, the $GROUP group, the image and everyone's home."
   exit 0
 fi
 
+if [[ -z $RUNTIME ]]; then
+  if command -v podman >/dev/null; then RUNTIME=podman
+  elif command -v docker >/dev/null; then RUNTIME=docker
+  else die "neither podman nor docker is installed"
+  fi
+fi
+[[ $RUNTIME == podman || $RUNTIME == docker ]] || die "--runtime must be podman or docker"
+RUNTIME_PATH=$(command -v "$RUNTIME") || die "$RUNTIME is not installed"
+
 if [[ -n $ARCHIVE ]]; then
   [[ -r $ARCHIVE ]] || die "cannot read $ARCHIVE"
-  echo "+ podman load -i $ARCHIVE"
-  podman load -i "$ARCHIVE" || die "podman load failed"
+  if [[ -r $ARCHIVE.sha256 ]]; then
+    (cd "$(dirname "$ARCHIVE")" && sha256sum -c "$(basename "$ARCHIVE").sha256") || die "checksum mismatch: $ARCHIVE"
+  fi
+  echo "--> loading $ARCHIVE"
+  "$RUNTIME" load -i "$ARCHIVE" || die "$RUNTIME load failed"
 fi
-podman image exists "$IMAGE" || die "image $IMAGE is not loaded (give --archive FILE, or --image REF for the name podman images shows)"
-podman tag "$IMAGE" "$CURRENT"
-echo "Tagged $IMAGE as $CURRENT"
+"$RUNTIME" image inspect "$IMAGE" >/dev/null 2>&1 || die "image $IMAGE is not loaded (use --archive FILE)"
 
-mkdir -p "$BIN"
-cat >"$BIN/openshift-admin.new" <<'LAYERSMITH_OPENSHIFT_ADMIN_COMMAND'
+install -d -m 0755 "$LIBEXEC" "$CONF_DIR" /usr/local/bin
+put() {  # put MODE PATH: write stdin to PATH atomically
+  cat >"$2.new" && chmod "$1" "$2.new" && mv -f -- "$2.new" "$2"
+}
+put 0755 /usr/local/bin/openshift-admin <<'LAYERSMITH_OPENSHIFT_ADMIN'
 @COMMAND@
-LAYERSMITH_OPENSHIFT_ADMIN_COMMAND
-chmod 755 "$BIN/openshift-admin.new"
-mv -f -- "$BIN/openshift-admin.new" "$BIN/openshift-admin"
-ln -sfn openshift-admin "$BIN/openshift_admin"
-echo "Installed $BIN/openshift-admin (and openshift_admin)"
-mkdir -p "$HOME/.kube" && chmod 700 "$HOME/.kube"
-
-if user_systemd; then
-  mkdir -p "$UNIT_DIR"
-  cat >"$UNIT_DIR/$UNIT" <<'LAYERSMITH_OPENSHIFT_ADMIN_UNIT'
+LAYERSMITH_OPENSHIFT_ADMIN
+ln -sfn openshift-admin /usr/local/bin/openshift_admin
+put 0755 "$LIBEXEC/openshift-admin-enter" <<'LAYERSMITH_OPENSHIFT_ADMIN_ENTER'
+@ENTER@
+LAYERSMITH_OPENSHIFT_ADMIN_ENTER
+put 0755 "$LIBEXEC/openshift-admin-container" <<'LAYERSMITH_OPENSHIFT_ADMIN_CONTAINER'
+@CONTAINER@
+LAYERSMITH_OPENSHIFT_ADMIN_CONTAINER
+put 0644 "$LIBEXEC/ensure-user" <<'LAYERSMITH_OPENSHIFT_ADMIN_ENSURE_USER'
+@ENSURE_USER@
+LAYERSMITH_OPENSHIFT_ADMIN_ENSURE_USER
+put 0644 "$UNIT" <<'LAYERSMITH_OPENSHIFT_ADMIN_UNIT'
 @UNIT@
 LAYERSMITH_OPENSHIFT_ADMIN_UNIT
-  systemctl --user daemon-reload
-  systemctl --user enable "$UNIT" >/dev/null
-  echo "Installed $UNIT_DIR/$UNIT (enabled)"
-  # Without lingering, your user's services stop when you log out and start at your next login.
-  if [[ $(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null || true) != yes ]]; then
-    if loginctl enable-linger "$(id -un)" 2>/dev/null; then
-      echo "Enabled lingering: the container also runs while you are logged out and starts at boot"
-    else
-      warn "could not enable lingering; the container runs while you are logged in. To keep it running"
-      warn "after logout and start it at boot, an administrator runs: sudo loginctl enable-linger $(id -un)"
-    fi
-  fi
-  if [[ $START == 1 ]]; then
-    podman rm -f -t 5 openshift-admin >/dev/null 2>&1 || true
-    systemctl --user restart "$UNIT"
-  fi
+echo "--> installed /usr/local/bin/openshift-admin (and openshift_admin), $LIBEXEC and $UNIT"
+
+if [[ -e $CONF ]]; then
+  # Keep the administrator's settings; follow the image (and anything given on the command line).
+  sed -i "s|^IMAGE=.*|IMAGE=$(printf '%q' "$IMAGE")|" "$CONF"
+  [[ -n $MOUNTS ]] && sed -i "s|^MOUNTS=.*|MOUNTS=$(printf '%q' "$MOUNTS")|" "$CONF"
+  sed -i "s|^RUNTIME=.*|RUNTIME=$(printf '%q' "$RUNTIME_PATH")|" "$CONF"
+  echo "--> updated $CONF (image $IMAGE)"
 else
-  warn "no systemd user session here (su or sudo -u?): no service installed;"
-  warn "openshift-admin starts the container itself the first time you run it after each boot"
-  if [[ $START == 1 ]]; then "$BIN/openshift-admin" --restart >/dev/null; fi
+  cat >"$CONF" <<EOF
+# Shared OpenShift Admin container. Read by openshift-admin-enter and openshift-admin-container (bash syntax).
+# After a change: systemctl restart openshift-admin-container  (open shells end)
+
+# Container runtime and image.
+RUNTIME=$(printf '%q' "$RUNTIME_PATH")
+IMAGE=$(printf '%q' "$IMAGE")
+NAME=openshift-admin
+
+# Directories shared with the container, at the same path. Users must have their
+# home inside one of them (space separated).
+MOUNTS=$(printf '%q' "${MOUNTS:-/home}")
+
+# host: the container uses the host's network, DNS and routes, so clusters are
+# reached exactly as from the host. Any other value is passed to --network.
+NETWORK=host
+
+# auto: trust the host's CA bundle (clusters with internal certificates). no: the image's own.
+HOST_CA=auto
+
+# Anything else for the runtime, for example limits:
+#EXTRA_ARGS=(--memory 8g --pids-limit 4096)
+EXTRA_ARGS=()
+EOF
+  chmod 0644 "$CONF"
+  echo "--> wrote $CONF"
+fi
+if [[ ! -e $CONF_DIR/env ]]; then
+  cat >"$CONF_DIR/env" <<'EOF'
+# Environment for the shared container, one VAR=value per line (no quotes).
+# After a change: systemctl restart openshift-admin-container
+#HTTPS_PROXY=http://proxy.example.com:3128
+#NO_PROXY=.example.com,10.0.0.0/8
+#OPENSHIFT_ADMIN_PROD_PATTERN=prod|prd
+EOF
+  chmod 0644 "$CONF_DIR/env"
 fi
 
-if [[ $START == 1 ]]; then
-  for _ in $(seq 1 100); do
-    [[ $(podman container inspect --format '{{.State.Status}}' openshift-admin 2>/dev/null) == running ]] && break
-    sleep 0.1
+if ! getent group "$GROUP" >/dev/null; then
+  groupadd -r "$GROUP"
+  echo "--> created group $GROUP"
+fi
+for user in $USERS; do
+  usermod -aG "$GROUP" "$user"
+  echo "--> added $user to $GROUP"
+done
+
+sudoers=$(mktemp)
+trap 'rm -f "$sudoers"' EXIT
+sed "s/@GROUP@/$GROUP/g" >"$sudoers" <<'LAYERSMITH_OPENSHIFT_ADMIN_SUDOERS'
+@SUDOERS@
+LAYERSMITH_OPENSHIFT_ADMIN_SUDOERS
+visudo -cf "$sudoers" >/dev/null || die "the sudoers rule did not validate"
+install -m 0440 "$sudoers" "$SUDOERS"
+
+systemctl daemon-reload
+systemctl enable openshift-admin-container.service >/dev/null
+if ((START)); then
+  systemctl restart openshift-admin-container.service
+  for _ in $(seq 60); do
+    [[ $("$RUNTIME" container inspect --format '{{.State.Status}}' openshift-admin 2>/dev/null) == running ]] && break
+    sleep 1
   done
-  [[ $(podman container inspect --format '{{.State.Status}}' openshift-admin 2>/dev/null) == running ]] \
-    || die "the container did not start; see: journalctl --user -u $UNIT, podman logs openshift-admin"
-  echo "The container openshift-admin is running on $IMAGE"
+  "$LIBEXEC/openshift-admin-container" status
+  [[ $("$RUNTIME" container inspect --format '{{.State.Status}}' openshift-admin 2>/dev/null) == running ]] \
+    || die "the container did not start; see: journalctl -u openshift-admin-container"
 fi
 
-case ":$PATH:" in
-  *":$BIN:"*) ;;
-  *) warn "$BIN is not in your PATH; add it (echo 'export PATH=\$HOME/.local/bin:\$PATH' >> ~/.bashrc) or log in again" ;;
-esac
-echo
-echo "Done. Type openshift-admin for a shell in the container, or e.g.: openshift-admin oc get nodes"
+cat <<EOF
+
+Done. Next:
+  1. Give people access:  usermod -aG $GROUP <user>   (they log in again afterwards)
+  2. As a user:           openshift-admin              (or: openshift-admin oc get nodes)
+Proxy or production pattern: $CONF_DIR/env · Status: $LIBEXEC/openshift-admin-container status
+EOF

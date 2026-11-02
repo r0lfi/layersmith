@@ -782,6 +782,10 @@ export interface OpenShiftCommands {
   podman_run: string;
   install: string;
   assemble_install: string;
+  install_personal: string;
+  add_user: string;
+  status: string;
+  restart: string;
   enter: string;
   run_one: string;
   versions: string;

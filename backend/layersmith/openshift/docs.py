@@ -5,7 +5,7 @@ the air-gap bundle and the build page, so what a user reads offline matches
 what LayerSmith showed.
 """
 
-from layersmith.openshift import catalog, host
+from layersmith.openshift import catalog
 
 CONTAINER = "openshift-admin"
 
@@ -34,8 +34,12 @@ def commands(recipe: dict, image_ref: str, archive: str) -> dict:
         "podman_run": (f"podman run --rm -it --name {CONTAINER} --userns=keep-id \\\n"
                        f"  --tmpfs /home/admin:rw,mode=1777 -v \"$HOME/.kube:/home/admin/.kube:z\" \\\n"
                        f"  -e HOME=/home/admin -w /home/admin {friendly}"),
-        "install": f"bash install-host.sh --archive {archive}",
-        "assemble_install": "./assemble-image.sh --install",
+        "install": f"sudo bash install-host.sh --archive {archive} --users \"alice bob\"",
+        "assemble_install": "./assemble-image.sh --install --users \"alice bob\"",
+        "install_personal": f"bash install-host.sh --personal --archive {archive}",
+        "add_user": "sudo usermod -aG openshift-admin alice",
+        "status": "sudo /usr/local/libexec/openshift-admin-container/openshift-admin-container status",
+        "restart": "sudo systemctl restart openshift-admin-container",
         "enter": "openshift-admin",
         "run_one": "openshift-admin oc get nodes",
         "versions": "openshift-admin-versions",
@@ -100,32 +104,47 @@ Built by LayerSmith with profile {recipe['profile']} v{recipe['profile_version']
 
 ## Start: the openshift-admin command
 
-One command sets up a container that is always running, rootless and as you,
-and that you enter by typing `openshift-admin` (or `openshift_admin`):
+One container on the host, always running, that every member of the
+`openshift-admin` group enters as themselves by typing `openshift-admin`
+(or `openshift_admin`). An administrator installs it once:
 
 ```bash
-{c['install']}           # a whole archive
-{c['assemble_install']}  # a split download: restore, verify, load and install
+{c['verify']}
+{c['install']}
+{c['assemble_install']}   # the same from a split download
 ```
+
+Then, as any user in the group (log in again after being added):
 
 ```bash
 openshift-admin                     # a login shell: oc login, oc get nodes, k9s, oc-status ...
 openshift-admin oc get co           # one command, then back on the host
-openshift-admin oc apply -f - < app.yaml
-openshift-admin --status | --restart | --stop
+openshift-admin oc apply -f app.yaml   # files under your home are at the same path inside
 ```
 
-It installs `~/.local/bin/openshift-admin` and a systemd user service that
-keeps the container running (lingering is turned on when allowed, so it also
-runs after logout and starts at boot); no sudo and no root service. The
-container sees only `~/.kube` from the host and keeps its own home (shell
-history, caches) in the volume `openshift-admin-home`. Settings such as
-`HTTPS_PROXY` or `OPENSHIFT_ADMIN_PROD_PATTERN` go in
-`~/.config/openshift-admin/env`, one `VAR=value` per line.
+Each user is in the container with their own uid, groups and home, so
+`~/.kube`, `oc login` tokens and shell history are theirs alone and stay on
+the host. The image is loaded once, into root's container storage: no user
+needs a subuid/subgid range. The container runs with no capabilities and
+`no-new-privileges`, uses the host's network, DNS and CA bundle, and sees
+`/home` (`--mounts` for other places). The sudo rule allows exactly one
+program, which enters the container as the calling user.
 
-A new version: run the same command with the new archive. It tags the image
-`{host.CURRENT}`, recreates the container on it and keeps `~/.kube` and the
-home volume. `bash install-host.sh --uninstall` removes the command and the service.
+| Where | What |
+|---|---|
+| `/usr/local/bin/openshift-admin`, `openshift_admin` | the command users type |
+| `/usr/local/libexec/openshift-admin-container/` | `openshift-admin-enter` (via sudo), `openshift-admin-container` (start, stop, status), `ensure-user` |
+| `/etc/sudoers.d/openshift-admin-container` | members of the group may run `openshift-admin-enter`, nothing else |
+| `/etc/openshift-admin-container/container.conf` | image, runtime, `MOUNTS`, `NETWORK`, `HOST_CA`, `EXTRA_ARGS` |
+| `/etc/openshift-admin-container/env` | `VAR=value` lines for the container: `HTTPS_PROXY`, `NO_PROXY`, `OPENSHIFT_ADMIN_PROD_PATTERN` |
+| `openshift-admin-container.service` | keeps the container running; enabled and started |
+
+Administration: `{c['add_user']}`, `{c['status']}`, `{c['restart']}`.
+A new version: run the same install with the new archive; settings and everyone's
+homes are kept. `sudo bash install-host.sh --uninstall` removes it.
+
+For one user on their own machine, without sudo: `{c['install_personal']}`
+(rootless; needs a subuid/subgid range for that user).
 
 ## Start with Distrobox
 
@@ -263,8 +282,8 @@ The Podman socket is never mounted.
 ## Security
 
 * Rootless: no USER, no ENTRYPOINT and no service in the image; no SSH server.
-  `openshift-admin` runs it as your own user (`--userns=keep-id`), from a
-  systemd *user* service, with only `~/.kube` mounted from the host.
+  The shared `openshift-admin` container has no capabilities and
+  `no-new-privileges`; users enter it as themselves through one sudo rule.
 * No kubeconfig, token, password, key or registry credential in any layer;
   LayerSmith's post-build check searches the image for them.
 * Every downloaded client is pinned by sha256 and verified before it is installed;

@@ -102,7 +102,8 @@ def current_manifest(build: Build) -> dict | None:
             or manifest.get("archive_size") != identity["size"]
             or manifest.get("archive_mtime_ns") != identity["mtime_ns"]):
         return None
-    return {**manifest, "host_install": _host_install(build)}
+    kind = _host_install(build)
+    return {**manifest, "host_install": kind, "kit": _kit(build, kind, manifest["archive"])}
 
 
 def _host_install(build: Build) -> str | None:
@@ -119,6 +120,26 @@ def _host_install(build: Build) -> str | None:
     return None
 
 
+def _kit(build: Build, kind: str | None, archive: str) -> dict[str, str]:
+    """The installer, README and settings that go with the parts, so "Download all" brings everything."""
+    image = build.image_ref or "IMAGE"
+    if kind == "openshift-admin":
+        from layersmith.openshift import docs, host
+        from layersmith.services.builds import openshift_recipe
+
+        recipe = openshift_recipe(build.spec)
+        return {host.INSTALLER: host.installer(image, archive), "README.md": docs.markdown(recipe, image, archive),
+                f"{docs.CONTAINER}.ini": docs.distrobox_ini(recipe, image)}
+    if kind == "opencode":
+        from layersmith.opencode import docs, render
+        from layersmith.services.builds import opencode_recipe
+
+        recipe = opencode_recipe(build.spec)
+        return {docs.INSTALLER: render.install_script(image, archive), "README.md": docs.markdown(recipe, image, archive),
+                "opencode.json": (render.ASSET_DIR / "etc" / "opencode.json").read_text(encoding="utf-8")}
+    return {}
+
+
 def downloads(manifest: dict) -> list[dict]:
     """Every file of a split download, in the order a person would fetch them."""
     archive = manifest["archive"]
@@ -128,6 +149,8 @@ def downloads(manifest: dict) -> list[dict]:
     files += [{"name": SCRIPT_NAME, "kind": "script", "size": len(assemble_script(manifest).encode())},
               {"name": tar_sums, "kind": "checksum", "size": len(archive_checksum(manifest).encode())},
               {"name": part_sums, "kind": "checksum", "size": len(parts_checksums(manifest).encode())}]
+    files += [{"name": name, "kind": "script", "size": len(text.encode())}
+              for name, text in (manifest.get("kit") or {}).items()]
     return files
 
 
@@ -480,10 +503,14 @@ fi
 #: so the parts and this one script are all a host needs.
 INSTALL_TEXT = {
     "openshift-admin": {
-        "@@INSTALL_USAGE@@": "#   ./assemble-image.sh --install  ... load, then the openshift-admin command (a shell in an\n"
-                             "#                                  always-running container); the same again for a new version\n",
-        "@@INSTALL_OPTION@@": "#   --install       --load, then install openshift-admin for this user (rootless, no sudo)\n",
-        "@@INSTALL_CASE@@": "    --install) load=1 install=1 ;;\n",
+        "@@INSTALL_USAGE@@": "#   ./assemble-image.sh --install  ... then the shared openshift-admin container, entered by every\n"
+                             "#                                  user with `openshift-admin` (sudo); the same again for a new version\n",
+        "@@INSTALL_OPTION@@": "#   --install       run install-host.sh with sudo: load the image, systemd unit, `openshift-admin`\n"
+                              "#   --users \"A B\"   with --install: add these users to the openshift-admin group\n"
+                              "#   --personal      with --install: a rootless container for your user only, no sudo\n",
+        "@@INSTALL_CASE@@": "    --install) install=1 ;;\n"
+                            "    --users) [ $# -ge 2 ] || { echo \"--users needs a list\" >&2; exit 1; }; users=$2; shift ;;\n"
+                            "    --personal) personal=1 ;;\n",
         "@@INSTALL_EXIT@@": ", 7 install failed",
     },
     "opencode": {
@@ -506,34 +533,35 @@ def _embedded(installer: str) -> str:
 
 
 def _install_run(kind: str, image: str, archive: str) -> str:
+    # The shared container runs as root (systemd unit, sudo rule, group), so the
+    # installer runs as root and loads the image into root's storage itself; no
+    # user needs a subuid range. OpenShift's --personal runs it as the caller instead.
     if kind == "openshift-admin":
         from layersmith.openshift import host
 
-        return ("\nif [ \"$install\" = 1 ]; then\n"
-                "  [ \"$runtime\" = podman ] || { echo \"--install needs podman\" >&2; exit 7; }\n"
-                f"{_embedded(host.installer(image))}"
-                "  echo\n"
-                "  bash -c \"$INSTALLER\" install-host.sh --image \"$IMAGE\" || exit 7\n"
-                "elif [ \"$load\" = 1 ]; then\n"
-                "  echo\n"
-                "  echo \"Next: ./assemble-image.sh --install sets up the openshift-admin command (a shell in the container).\"\n"
-                "fi\n")
-    from layersmith.opencode import render
+        installer, what = host.installer(image, archive), "the shared openshift-admin container"
+        personal = ("  if [ \"${personal-0}\" = 1 ]; then\n"
+                    "    as_root=()\n"
+                    "    set -- --personal \"$@\"\n"
+                    "  fi\n")
+    else:
+        from layersmith.opencode import render
 
-    # The shared container runs as root (systemd unit, sudo rule, group), so the
-    # installer runs as root and loads the image into root's storage itself.
+        installer, what = render.install_script(image, archive), "the shared opencode container"
+        personal = ""
     return ("\nif [ \"$install\" = 1 ]; then\n"
-            f"{_embedded(render.install_script(image, archive))}"
+            f"{_embedded(installer)}"
             "  as_root=()\n"
             "  [ \"$(id -u)\" = 0 ] || as_root=(sudo)\n"
             "  set -- --archive \"$PWD/$ARCHIVE\" --image \"$IMAGE\"\n"
             "  [ -n \"${users-}\" ] && set -- \"$@\" --users \"$users\"\n"
+            f"{personal}"
             "  echo\n"
             "  echo \"+ ${as_root[*]-} bash install-host.sh $*\"\n"
             "  \"${as_root[@]}\" bash -c \"$INSTALLER\" install-host.sh \"$@\" || exit 7\n"
             "else\n"
             "  echo\n"
-            "  echo \"Next: ./assemble-image.sh --install (sudo) sets up the shared opencode container and the opencode command.\"\n"
+            f"  echo \"Next: ./assemble-image.sh --install (sudo) sets up {what} and its command.\"\n"
             "fi\n")
 
 

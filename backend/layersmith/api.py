@@ -1356,6 +1356,8 @@ def split_download(build_id: str, filename: str, request: Request, state=Depends
             part_sums: splitting.parts_checksums}.get(filename)
     if text is not None:
         return Response(text(manifest), media_type="text/plain", headers=attachment)
+    if filename in (manifest.get("kit") or {}):
+        return Response(manifest["kit"][filename], media_type="text/plain", headers=attachment)
     part = next((part for part in manifest["parts"] if part["name"] == filename), None)
     if part is None:
         raise HTTPException(404, "No such file in this split archive")

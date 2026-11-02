@@ -31,6 +31,11 @@ Every file is under 1 GB. The page shows the part size and the number of parts
 before you start, and each file with its size, checksum and its own download
 button afterwards.
 
+An OpenShift Admin Toolkit or opencode Shared Terminal archive also brings
+its `install-host.sh` and `README.md` (and `openshift-admin.ini` or
+`opencode.json`), so **Download all** gives everything the receiving host needs;
+`assemble-image.sh --install` uses the installer built into it.
+
 ## On the receiving host
 
 Put every file in one directory, then:
@@ -61,8 +66,9 @@ checksum is written into it, so it does not depend on the `.sha256` files.
 | Option | Effect |
 | --- | --- |
 | `--load` | after restoring, run `podman load -i` (or `docker load -i` when there is no podman) |
-| `--install` | OpenShift Admin Toolkit archives only: `--load`, then install the `openshift-admin` command and its systemd user service for the user running the script (see [openshift-admin.md](openshift-admin.md)); run it again for a new version |
-| `--install` | opencode Shared Terminal archives: run `install-host.sh` with sudo, which loads the image and sets up the shared container, the `opencode` command and the group (see [opencode.md](opencode.md)); `--users "A B"` adds users to the group |
+| `--install` | OpenShift Admin Toolkit and opencode Shared Terminal archives: run the build's `install-host.sh` with sudo, which loads the image into root's storage and sets up the shared container and its command (`openshift-admin` or `opencode`, see [openshift-admin.md](openshift-admin.md) and [opencode.md](opencode.md)); run it again for a new version |
+| `--users "A B"` | with `--install`: add these users to the command's group |
+| `--personal` | with `--install`, OpenShift Admin Toolkit only: a rootless container for the calling user instead, no sudo |
 | `--remove-parts` | delete the parts once the archive is restored and verified |
 | `--force` | replace an existing archive of the same name that does not match |
 | `--dir DIR` | where the parts are and the archive goes (default: the script's directory) |

@@ -1,0 +1,5 @@
+# Members of @GROUP@ may enter the shared OpenShift Admin container as themselves.
+# openshift-admin-enter uses only SUDO_UID, the current directory and the command
+# to run as that user; as root it only runs ensure-user in the container.
+Defaults!/usr/local/libexec/openshift-admin-container/openshift-admin-enter env_keep += "COLORTERM LANG LC_ALL"
+%@GROUP@ ALL=(root) NOPASSWD: /usr/local/libexec/openshift-admin-container/openshift-admin-enter

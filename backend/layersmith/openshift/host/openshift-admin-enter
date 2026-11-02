@@ -1,0 +1,68 @@
+#!/bin/bash
+# Start a login shell (or one command) in the shared OpenShift Admin container as
+# the user who ran `openshift-admin`, with their own home, in the directory they
+# are in. Installed on the host by install-host.sh and run through sudo by
+# /usr/local/bin/openshift-admin; it trusts nothing from the caller but SUDO_UID
+# (set by sudo), the current directory and the command to run as that user.
+#
+#   openshift-admin-enter [COMMAND ARGS...]
+#   openshift-admin-enter --status
+set -euo pipefail
+
+LIBEXEC=/usr/local/libexec/openshift-admin-container
+CONF=/etc/openshift-admin-container/container.conf
+die() { echo "openshift-admin: $*" >&2; exit 1; }
+
+[[ $(id -u) == 0 ]] || die "start this with the openshift-admin command (it runs through sudo)"
+uid=${SUDO_UID:-}
+[[ $uid =~ ^[0-9]+$ ]] || die "start this with the openshift-admin command, not directly"
+[[ $uid != 0 ]] || die "run openshift-admin as your own user, not as root"
+[[ -r $CONF ]] || die "$CONF is missing; run install-host.sh"
+RUNTIME=podman NAME=openshift-admin IMAGE='' MOUNTS=/home
+# shellcheck source=/dev/null
+. "$CONF"
+
+state=$("$RUNTIME" container inspect --format '{{.State.Status}}' "$NAME" 2>/dev/null || echo "not created")
+if [[ ${1:-} == --status ]]; then
+  echo "container: $NAME ($state)"
+  echo "image:     $IMAGE"
+  exit 0
+fi
+[[ $state == running ]] \
+  || die "the shared container is not running (an administrator runs: sudo systemctl status openshift-admin-container)"
+
+entry=$(getent passwd "$uid") || die "uid $uid is not a user on this host"
+IFS=: read -r user _ _ gid _ home _ <<<"$entry"
+groups=()
+for g in $(id -G "$uid"); do
+  groups+=("$g:$(getent group "$g" | cut -d: -f1)")
+done
+
+shared() {  # shared PATH: is PATH inside one of the mounted directories?
+  local m
+  for m in $MOUNTS; do
+    [[ $1 == "$m" || $1 == "$m"/* ]] && return 0
+  done
+  return 1
+}
+shared "$home" || die "your home ($home) is not shared with the container (MOUNTS=\"$MOUNTS\" in $CONF)"
+cwd=$(pwd -P 2>/dev/null || echo "$home")
+shared "$cwd" || cwd=$home
+
+# The user's passwd and group entries, from the host's own user database (never from the user).
+"$RUNTIME" exec -i --user 0 "$NAME" /bin/bash -s -- "$user" "$uid" "$gid" "$home" "${groups[@]}" \
+  <"$LIBEXEC/ensure-user" >/dev/null || die "could not set up your user in the container"
+
+flags=(-i)
+[[ -t 0 && -t 1 ]] && flags+=(-t)
+env=(-e "HOME=$home" -e "USER=$user" -e "LOGNAME=$user" -e "TERM=${TERM:-xterm-256color}")
+for var in COLORTERM LANG LC_ALL; do
+  [[ -n ${!var:-} ]] && env+=(-e "$var=${!var}")
+done
+
+if (($#)); then
+  # Through a login shell, so KUBECONFIG, completion and the helpers are set up as in the shell.
+  exec "$RUNTIME" exec "${flags[@]}" --user "$uid" --workdir "$cwd" "${env[@]}" "$NAME" \
+    /bin/bash -lc '"$@"' openshift-admin "$@"
+fi
+exec "$RUNTIME" exec "${flags[@]}" --user "$uid" --workdir "$cwd" "${env[@]}" "$NAME" /bin/bash -l

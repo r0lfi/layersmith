@@ -110,14 +110,17 @@ export function OpenShiftPanel({ build }: { build: Build }) {
           </div>
         )}
         <p className="faint" style={{ marginTop: 0 }}>
-          One command, as your own user (no sudo): loads the image, installs <span className="mono">openshift-admin</span>{" "}
-          and a systemd user service that keeps the container running. A split download does the same
-          with <span className="mono">{c.assemble_install}</span>.
+          One shared container for the host, installed once by an administrator: every member of the{" "}
+          <span className="mono">openshift-admin</span> group types <span className="mono">openshift-admin</span> and is
+          in it as themselves, with their own <span className="mono">~/.kube</span> and{" "}
+          <span className="mono">oc login</span> tokens. No user needs a subuid range. A split download does the same
+          with <span className="mono">{c.assemble_install}</span>; its Download all brings the installer and README too.
         </p>
-        <CodeBlock code={`${c.install}\n\n${c.enter}                     # a shell: oc login, oc get nodes, k9s ...\n${c.run_one}`} />
+        <CodeBlock code={`${c.install}\n\n${c.enter}                     # as a user: oc login, oc get nodes, k9s ...\n${c.run_one}`} />
         <p className="faint">
-          A new version: run the same with the new archive; the container is recreated on it and{" "}
-          <span className="mono">~/.kube</span> and its home are kept.{" "}
+          Administration: <span className="mono">{c.add_user}</span> · <span className="mono">{c.status}</span>. A new
+          version: run the same install with the new archive; settings and everyone's homes are kept. For one user
+          without sudo: <span className="mono">{c.install_personal}</span>.{" "}
           <a href={api.openshiftFileUrl(build.id, "install-host.sh")}>install-host.sh</a>
         </p>
       </Card></div>

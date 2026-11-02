@@ -1,0 +1,72 @@
+#!/bin/bash
+# Run, stop and inspect the shared OpenShift Admin container (administrators; root).
+#
+#   openshift-admin-container start     run it in the foreground (what the systemd unit does)
+#   openshift-admin-container stop      stop it
+#   openshift-admin-container status    is it running, which image, who is in it
+#   openshift-admin-container command   print the runtime command `start` runs
+#
+# Settings: /etc/openshift-admin-container/container.conf
+set -euo pipefail
+
+CONF=/etc/openshift-admin-container/container.conf
+ENV_FILE=/etc/openshift-admin-container/env
+die() { echo "openshift-admin-container: $*" >&2; exit 1; }
+[[ -r $CONF ]] || die "$CONF is missing; run install-host.sh"
+RUNTIME=podman NAME=openshift-admin IMAGE='' MOUNTS=/home NETWORK=host HOST_CA=auto EXTRA_ARGS=()
+# shellcheck source=/dev/null
+. "$CONF"
+[[ -n $IMAGE ]] || die "IMAGE is not set in $CONF"
+
+run_args() {
+  # No capabilities and no privilege gain: root in the container can only write
+  # its own files (ensure-user adds users to /etc/passwd), and sudo inside cannot escalate.
+  args=(run --rm --name "$NAME" --init --network "$NETWORK"
+        --security-opt label=disable --security-opt no-new-privileges --cap-drop ALL)
+  [[ $NETWORK == host ]] || args+=(--hostname "$NAME")
+  [[ -e /etc/localtime ]] && args+=(-v /etc/localtime:/etc/localtime:ro)
+  [[ -r $ENV_FILE ]] && args+=(--env-file "$ENV_FILE")
+  local m
+  for m in $MOUNTS; do
+    [[ -d $m ]] || die "MOUNTS: $m is not a directory"
+    args+=(-v "$m:$m:rslave")
+  done
+  # oc, curl and helm read the system trust store; the host's carries your organisation's CAs.
+  if [[ $HOST_CA != no ]]; then
+    if [[ -d /etc/pki/ca-trust/extracted ]]; then
+      args+=(-v /etc/pki/ca-trust/extracted:/etc/pki/ca-trust/extracted:ro)
+    elif [[ -r /etc/ssl/certs/ca-certificates.crt ]]; then
+      args+=(-v /etc/ssl/certs/ca-certificates.crt:/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem:ro)
+    fi
+  fi
+  args+=("${EXTRA_ARGS[@]}" "$IMAGE" sleep infinity)
+}
+
+case ${1:-} in
+  start)
+    "$RUNTIME" rm -f "$NAME" >/dev/null 2>&1 || true
+    run_args
+    exec "$RUNTIME" "${args[@]}" ;;
+  stop)
+    exec "$RUNTIME" stop -t 10 "$NAME" ;;
+  command)
+    run_args
+    printf '%q ' "$RUNTIME" "${args[@]}"
+    echo ;;
+  status)
+    state=$("$RUNTIME" container inspect --format '{{.State.Status}}' "$NAME" 2>/dev/null || echo "not created")
+    echo "container: $NAME ($state)"
+    echo "image:     $IMAGE"
+    echo "runtime:   $RUNTIME"
+    echo "mounts:    $MOUNTS"
+    echo "network:   $NETWORK"
+    if [[ $state == running ]]; then
+      echo "oc:        $("$RUNTIME" exec --user 65534 -e HOME=/tmp "$NAME" oc version --client 2>/dev/null | head -1 || echo '?')"
+      echo "sessions:"
+      "$RUNTIME" exec "$NAME" ps -e -o user=,pid=,etime=,args= 2>/dev/null \
+        | grep -v -e ' sleep infinity$' -e ' ps -e -o ' -e catatonit -e ' tini ' | sed 's/^/  /' || true
+    fi ;;
+  *)
+    sed -n '2,7s/^# \{0,1\}//p' "$0"
+    exit 64 ;;
+esac

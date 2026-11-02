@@ -1,0 +1,14 @@
+[Unit]
+Description=Shared OpenShift Admin Toolkit container (users enter it with openshift-admin)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+ExecStart=/usr/local/libexec/openshift-admin-container/openshift-admin-container start
+ExecStop=/usr/local/libexec/openshift-admin-container/openshift-admin-container stop
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+
+[Install]
+WantedBy=multi-user.target
