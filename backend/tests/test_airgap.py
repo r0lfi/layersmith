@@ -735,6 +735,10 @@ def test_api_records_a_validation_report_for_a_stack_build(client, monkeypatch):
     client.state["stack_images"].prepare = lambda ids: None
     client.state["model_service"].request = lambda repo, revision="main", catalog_key=None: "queued"
     run_pending_build(client, started["id"])
+    kit = client.get(f"/api/builds/{started['id']}/stack").json()
+    assert kit["files"][0]["name"] == "INSTALL.md"                # the one file to read first
+    guide = client.get(f"/api/builds/{started['id']}/stack/INSTALL.md")
+    assert guide.status_code == 200 and "sudo bash setup.sh" in guide.text and "AIRGAP_INTERNAL_CIDRS" in guide.text
     report = {"schema": validation.SCHEMA, "stack": "llmstack", "verdict": "PASS",
               "tests": [{"id": "host.firewall", "group": "host", "title": "fw", "status": "pass", "detail": "ok"}]}
     recorded = client.post(f"/api/builds/{started['id']}/airgap-report", json=report).json()

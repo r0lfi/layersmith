@@ -1953,6 +1953,13 @@ def _stack_kit(build_id: str, state) -> dict:
             router_models=routers, metadata=metadata, webui_port=recipe["webui_port"])
         files.append({"name": stack_kit.SETUP, "kind": "script", "size": len(setup.encode()),
                       "url": f"{base}/{stack_kit.SETUP}", "_text": setup})
+        guide = stack_kit.install_guide(
+            stack_name=recipe["name"], runtime=recipe["runtime"], webui_port=recipe["webui_port"],
+            models=[m["alias"] for m in recipe["models"]],
+            total_gb=sum(int(f.get("size") or 0) for f in files) / 1e9)
+        # First in the list: the one file to read before anything else.
+        files.insert(0, {"name": stack_kit.INSTALL, "kind": "script", "size": len(guide.encode()),
+                         "url": f"{base}/{stack_kit.INSTALL}", "_text": guide})
         ready = bool(manifest) and all(r["state"] == "ready" for r in images) and all(
             m["status"] == "ready" for m in models)
         return {"build_id": build.id, "image": image_ref, "image_split": split["state"],

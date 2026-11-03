@@ -421,4 +421,86 @@ echo
 echo "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  - admin login in $dir/secrets/webui.env (change the password after the first login)."
 echo "Grafana password (if installed): $dir/secrets/grafana.env"
 [ -f bin/airgap-validate ] && echo "Air-Gap Validation: sudo llmstack airgap-validate   (report in $dir/airgap/reports/)"
+[ -f "$kit/INSTALL.md" ] && cp -f "$kit/INSTALL.md" "$dir/INSTALL.md" 2>/dev/null
+echo "Guide: $dir/INSTALL.md"
+"""
+
+
+INSTALL = "INSTALL.md"
+
+
+def install_guide(*, stack_name: str, runtime: str, webui_port: int, models: list[str], total_gb: float) -> str:
+    """INSTALL.md: the short guide that travels next to setup.sh into the air-gapped network."""
+    runtime_line = ("Podman 5 or newer (rootful: run setup.sh with sudo)" if runtime == "podman"
+                    else "Docker with the Compose plugin")
+    model_list = ", ".join(models) if models else "none"
+    return f"""# Installing the LLM stack `{stack_name}` on an air-gapped server
+
+Everything needed is in this folder: no internet is needed or used.
+Models: {model_list}. Size of the kit: about {total_gb:.0f} GB.
+
+## 1. Before you start
+
+On the GPU server you need:
+
+- {runtime_line}
+- the NVIDIA driver and the NVIDIA Container Toolkit
+- `nftables` (the `nft` command), for the firewall
+- free disk space: about twice the size of this folder
+
+## 2. Copy and install
+
+Copy this whole folder to the server (USB disk, scp from the transfer host, ...), then:
+
+```bash
+cd <this folder>
+sudo bash setup.sh
+```
+
+That is all. setup.sh checks every file, loads the images, installs the models into `/opt/llmstack`,
+loads the firewall and starts the stack. It is safe to run again (also for an update).
+
+## 3. Check the firewall settings it chose
+
+The stack may talk to your internal network but **never to the internet**. During setup you are shown
+which networks count as internal. If nothing was set, setup.sh proposes them (the private ranges
+10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fd00::/8, this server's own subnets, and its DNS servers)
+and writes them to `/opt/llmstack/.env`:
+
+```
+AIRGAP_INTERNAL_CIDRS=...   internal networks the stack may reach
+AIRGAP_CLIENT_CIDRS=        who may open the web UI (empty: every internal network)
+AIRGAP_DNS_SERVERS=...      your internal DNS servers
+```
+
+If your internal network uses other addresses, edit those lines and run `sudo llmstack firewall apply`.
+
+## 4. Open the web UI
+
+From any internal machine, open `http://<server>:{webui_port}` in a browser.
+
+Log in with the admin account in `/opt/llmstack/secrets/webui.env` and change its password.
+
+## 5. Check that nothing gets out (optional, recommended)
+
+```bash
+sudo llmstack airgap-validate
+```
+
+It tests the internal access, tries the internet from every container (must fail) and then watches the
+traffic for 10 minutes. The result is in `/opt/llmstack/airgap/reports/`. PASS means everything was tested
+and nothing got out; INCOMPLETE means a test could not run. To test the web UI from a workstation
+as well, see `/opt/llmstack/README.md`.
+
+## If something is wrong
+
+| Problem | What to do |
+|---|---|
+| A model does not start | `llmstack status`, then `llmstack logs vllm-<model>` |
+| The web UI is not reachable from a workstation | add its network to `AIRGAP_CLIENT_CIDRS` in `.env`, then `sudo llmstack firewall apply` |
+| An internal service is blocked | add its network to `AIRGAP_INTERNAL_CIDRS`, then `sudo llmstack firewall apply` |
+| `nft` is not installed | install `nftables`, or run `sudo bash setup.sh --no-firewall` (no network restriction) |
+| Remove the firewall | `sudo llmstack firewall remove` |
+
+More: `llmstack help` and `/opt/llmstack/README.md`.
 """
