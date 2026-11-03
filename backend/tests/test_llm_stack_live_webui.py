@@ -12,6 +12,7 @@ import pytest
 from layersmith.llmstack import render
 from tests.test_llm_stack_live import IMAGES, podman, pytestmark, start_stack  # noqa: F401 - skip marker
 
+ADMIN = ("admin@llmstack.local", "Test-adm1n-passw0rd")
 POLICY = {"routes": [{"name": "coding", "role": "coding", "priority": 400, "keywords": ["python", "bash"],
                       "fallback_roles": ["general"]}]}
 
@@ -24,7 +25,9 @@ def stack(tmp_path_factory):
 def test_open_webui_offers_auto_and_every_model_and_chats_through_the_router(stack):
     volume = f"lst-{stack.id}-webui-data"   # a named volume, as compose.yaml and the Quadlet unit use
     stack.run("open-webui", IMAGES["open-webui"], mounts=[(volume, "/app/backend/data", "rw")],
-              env={**render.webui_env(stack.recipe), "WEBUI_SECRET_KEY": "test-secret"})
+              env={**render.webui_env(stack.recipe), "WEBUI_SECRET_KEY": "test-secret",
+                   # What setup.sh writes into secrets/webui.env: the admin exists before anyone can sign up.
+                   "WEBUI_ADMIN_EMAIL": ADMIN[0], "WEBUI_ADMIN_PASSWORD": ADMIN[1]})
     try:
         stack.wait("Open WebUI healthy", lambda: stack.exec("open-webui", "curl", "-fsS",
                                                             "http://127.0.0.1:8080/health").returncode == 0,
@@ -32,10 +35,14 @@ def test_open_webui_offers_auto_and_every_model_and_chats_through_the_router(sta
         done = stack.exec("open-webui", "curl", "-fsS", "http://envoy:8899/v1/models")
         assert done.returncode == 0 and "vllm-sr/auto" in done.stdout, done.stderr
 
+        # Sign-ups are off: nobody reaching the port first can make themselves admin.
         signup = stack.http("open-webui", "http://127.0.0.1:8080/api/v1/auths/signup",
-                            {"name": "Admin", "email": "admin@example.com", "password": "Test-passw0rd!"})
-        assert signup[0] == 200, signup
-        token = signup[1]["token"]
+                            {"name": "Intruder", "email": "x@example.com", "password": "Test-passw0rd!"})
+        assert signup[0] != 200, signup
+        signin = stack.http("open-webui", "http://127.0.0.1:8080/api/v1/auths/signin",
+                            {"email": ADMIN[0], "password": ADMIN[1]})
+        assert signin[0] == 200 and signin[1]["role"] == "admin", signin
+        token = signin[1]["token"]
 
         def api(path, payload=None):
             code = ("import json,urllib.request\n"
