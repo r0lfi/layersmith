@@ -8,6 +8,7 @@ and a simulated internet is tests/test_airgap_live.py (opt-in).
 
 import copy
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -444,7 +445,8 @@ def test_stack_components_are_configured_offline_without_strict_mode_too():
     assert router["global"]["services"]["observability"]["tracing"]["enabled"] is False
     model_env = next(text for path, (text, _) in files.items() if path.startswith("config/models/"))
     assert "VLLM_NO_USAGE_STATS=1" in model_env and "TRANSFORMERS_OFFLINE=1" in model_env
-    assert "firewall/README" in files and "firewall/airgap.nft" not in files
+    # The firewall is always in the kit: LayerSmith's own strict mode is about the build server.
+    assert "firewall/airgap.nft.in" in files and "AIRGAP_INTERNAL_CIDRS=" in files[".env.example"][0]
 
 
 def test_strict_stack_publishes_on_the_internal_address_with_named_bridges():
@@ -462,10 +464,72 @@ def test_strict_stack_publishes_on_the_internal_address_with_named_bridges():
     assert f"InterfaceName={bridges['internal']}" in network_unit and "Internal=true" in network_unit
     for service in compose["services"].values():
         assert service.get("network_mode") != "host" and not service.get("privileged")
-    nft = files["firewall/airgap.nft"][0]
-    assert f'iifname "{bridges["pattern"]}" jump from_containers' in nft and "tcp dport { 3000 }" in nft
-    nft_ok(nft.replace(stack.UID_PLACEHOLDER, "1000"))
-    nft_ok("\n".join(line for line in nft.split("\n") if stack.UID_PLACEHOLDER not in line))
+    template = files["firewall/airgap.nft.in"][0]
+    assert f'iifname "{bridges["pattern"]}" jump from_containers' in template and "@WEBUI_PORT@" in template
+    assert "AIRGAP_INTERNAL_CIDRS=10.20.0.0/16,100.64.0.0/10,fd00:20::/48" in files[".env.example"][0]
+
+
+def llmstack_kit(tmp_path, env_changes, runtime="docker"):
+    recipe, files = stack_tree(ap.Policy())
+    kit = tmp_path / "kit"
+    render.write_tree(kit, files)
+    env = files[".env.example"][0]
+    for key, value in {"LLMSTACK_RUNTIME": runtime, **env_changes}.items():
+        env = re.sub(rf"(?m)^{key}=.*$", f"{key}={value}", env)
+    (kit / ".env").write_text(env)
+    fake = tmp_path / "fakebin"
+    fake.mkdir(exist_ok=True)
+    (fake / runtime).write_text("#!/bin/sh\nexit 0\n")
+    (fake / runtime).chmod(0o755)
+    return recipe, kit, {**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"}
+
+
+def test_llmstack_fills_the_firewall_from_env_on_the_server(tmp_path):
+    recipe, kit, environ = llmstack_kit(tmp_path, {
+        "AIRGAP_INTERNAL_CIDRS": "10.20.0.0/16,fd00:20::/48", "AIRGAP_CLIENT_CIDRS": "10.20.30.0/24",
+        "AIRGAP_DNS_SERVERS": "10.20.0.53", "WEBUI_PORT": "3100"})
+    run = subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ,
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    text = run.stdout
+    assert "elements = { 10.20.0.0/16, 10.20.0.53 }" in text and "elements = { fd00:20::/48 }" in text
+    assert "elements = { 10.20.30.0/24 }" in text and "tcp dport { 3100 }" in text
+    assert "@" not in text.replace("@dns4", "").replace("@dns6", "").replace("@allowed4", "").replace(
+        "@allowed6", "").replace("@clients4", "").replace("@clients6", "")
+    assert "meta skuid" not in text                                     # Docker: rootful, no uid rule
+    nft_ok(text)
+    (kit / ".env").write_text((kit / ".env").read_text().replace("AIRGAP_HOST_EGRESS=containers",
+                                                                 "AIRGAP_HOST_EGRESS=host"))
+    host = subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ,
+                          capture_output=True, text=True, check=True).stdout
+    assert "        jump host_egress" in host
+    nft_ok(host)
+
+
+def test_llmstack_proposes_networks_when_env_has_none_and_refuses_the_internet(tmp_path):
+    _, kit, environ = llmstack_kit(tmp_path, {})
+    run = subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ,
+                         capture_output=True, text=True)
+    assert run.returncode == 0, run.stderr
+    assert "proposing RFC 1918" in run.stderr and run.stdout.startswith("#!/usr/sbin/nft")
+    env = (kit / ".env").read_text()
+    assert "AIRGAP_INTERNAL_CIDRS=10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,fd00::/8" in env
+    assert env.count("AIRGAP_INTERNAL_CIDRS=") == 1                    # set in place, not appended
+    nft_ok(run.stdout)
+    for bad in ("0.0.0.0/0", "::/0", "10.0.0.0/8,example.com"):
+        (kit / ".env").write_text(re.sub(r"(?m)^AIRGAP_CLIENT_CIDRS=.*$", f"AIRGAP_CLIENT_CIDRS={bad}", env))
+        refused = subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ,
+                                 capture_output=True, text=True)
+        assert refused.returncode != 0 and "AIRGAP_" in refused.stderr, bad
+
+
+def test_setup_loads_the_firewall_by_default():
+    from layersmith.llmstack import kit as stack_kit
+
+    script = stack_kit.setup_script(stack_name="llmstack", runtime="podman", vllm=None, images=[], models=[],
+                                    router_models=[], metadata=[], webui_port=3000)
+    assert "firewall=1" in script and "--no-firewall) firewall=0" in script
+    assert "bin/llmstack firewall apply ||" in script
 
 
 def test_validation_configuration_is_valid_bash_and_lists_every_container(tmp_path):

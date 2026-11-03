@@ -116,9 +116,33 @@ The build record keeps the exact Containerfile that was built.
 
 ### The LLM Inference Stack
 
-The kit is configured for offline operation whether strict mode is on or not
-(it is meant for air-gapped GPU servers). With strict mode it also gets the
-network policy:
+The kit is for air-gapped GPU servers, so **its restrictions do not depend on
+LayerSmith's own strict mode** (LayerSmith usually builds where the internet
+is open, and the kit is carried in afterwards):
+
+- every component is configured offline;
+- `setup.sh` loads the **host firewall by default** (`--no-firewall` skips
+  it): the containers may reach the internal networks and nothing else, IPv4
+  and IPv6; Open WebUI stays reachable from the internal clients. The networks
+  are set **on the GPU server** in `.env`:
+
+  ```
+  AIRGAP_INTERNAL_CIDRS=10.20.0.0/16,fd00:20::/48   # empty: proposed (RFC 1918, ULA, own subnets)
+  AIRGAP_CLIENT_CIDRS=                               # who may open Open WebUI; empty: every internal network
+  AIRGAP_DNS_SERVERS=10.20.0.53                      # empty: proposed from /etc/resolv.conf
+  AIRGAP_NTP_SERVERS=
+  AIRGAP_HOST_EGRESS=containers                      # or host: the whole server
+  ```
+
+  `llmstack firewall apply` fills them into `firewall/airgap.nft.in`, shows
+  them, lets nft check the result, loads it and installs
+  `<name>-airgap-firewall.service`, which loads it again at boot. Without
+  values it proposes RFC 1918 + ULA + the server's own subnets (container
+  bridges excluded) and the server's resolvers, and writes them to `.env`.
+  With Strict Air-Gap Mode on in LayerSmith, its networks are the defaults in
+  `.env.example`.
+
+Also:
 
 - Open WebUI, Semantic Router, vLLM and Grafana get the offline settings of
   the table below. The router's built-in default turns **OTLP tracing on**
@@ -127,18 +151,20 @@ network policy:
 - vLLM: usage statistics off, Hugging Face Hub and ModelScope never contacted,
   models from `/models/<folder>` read-only; a missing model stops the
   container with a message instead of a download.
-- Open WebUI is published on the **publish address**, not on every interface.
+- Open WebUI is published on all interfaces by default (the firewall limits
+  it to the client networks); with a publish address set in LayerSmith, on that
+  address only.
 - Each network gets a **named bridge** (`lsag<id>i`, `lsag<id>p`) so the
   firewall can tell the stack's traffic apart.
 - With an internal CA file, it is mounted into Open WebUI, the router and
   Grafana (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`). TLS for the web UI itself is
   terminated by the internal reverse proxy, as before.
-- New in the kit: `firewall/airgap.nft`, `k8s/networkpolicy.yaml`,
+- New in the kit: `firewall/airgap.nft.in`, `k8s/networkpolicy.yaml`,
   `bin/airgap-validate`, `airgap/` (validation settings, components table,
   the policy the kit was made with).
 
 ```bash
-sudo bash setup.sh --firewall        # install, load the firewall, start
+sudo bash setup.sh                   # install, load the firewall, start (--no-firewall skips the firewall)
 sudo llmstack firewall status        # counters of blocked traffic
 sudo llmstack airgap-validate        # the validation report
 llmstack mirror-images registry.example.internal:5000   # push the loaded images to the internal registry
@@ -146,7 +172,7 @@ llmstack mirror-images registry.example.internal:5000   # push the loaded images
 
 ## The host firewall
 
-`firewall/airgap.nft` (per stack) or **Settings → Host firewall** (the
+`firewall/airgap.nft.in` + `.env` (per stack) or **Settings → Host firewall** (the
 LayerSmith host or any container host). One `inet` table of its own,
 replaced atomically on every load:
 
@@ -167,8 +193,9 @@ DNS-over-TLS (853) and DNS-over-HTTPS to external resolvers fall under the
 general drop. The default route is never removed: internal networks routed
 through the same gateway keep working.
 
-Make it permanent after `llmstack firewall apply`: save `llmstack firewall
-show` to `/etc/nftables/<table>.nft`, include it from the nftables service
+For a stack, `llmstack firewall apply` makes it permanent with a systemd
+unit. For the LayerSmith host's own ruleset: save it to
+`/etc/nftables/<table>.nft`, include it from the nftables service
 configuration and enable the service.
 
 **Not covered by any host firewall:** macvlan/ipvlan networks and host

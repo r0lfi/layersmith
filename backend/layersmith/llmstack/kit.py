@@ -233,7 +233,7 @@ SETUP_TEMPLATE = r"""#!/usr/bin/env bash
 #   sudo bash setup.sh --dir /srv/llmstack --models-dir /data/models
 #   bash setup.sh --dir ~/llmstack           rootless Podman (as your own user)
 #   bash setup.sh --no-start                 prepare only; start later with llmstack up
-#   sudo bash setup.sh --firewall            Strict Air-Gap: also load firewall/airgap.nft before starting
+#   sudo bash setup.sh --no-firewall         do not load the air-gap firewall (it is loaded by default)
 #
 # In order, skipping what is already done (safe to run again, also for an update):
 #   1. checks the host: container runtime, NVIDIA driver and CDI, free space
@@ -242,8 +242,9 @@ SETUP_TEMPLATE = r"""#!/usr/bin/env bash
 #   3. installs every model from its parts (sha256 per part and per file)
 #   4. unpacks the stack's files, keeps an existing .env, secrets and edited routing policy,
 #      generates the secrets on first install
-#   5. llmstack install (Quadlet units or Docker Compose), with --firewall the Strict Air-Gap firewall,
-#      and llmstack up. Afterwards: llmstack airgap-validate
+#   5. llmstack install (Quadlet units or Docker Compose), the air-gap firewall (containers reach the
+#      internal networks only; networks from .env AIRGAP_*, proposed when empty), and llmstack up.
+#      Afterwards: llmstack airgap-validate
 #
 # Nothing is downloaded: no network is needed or used.
 # Exit codes: 0 ok, 1 usage or host problem, 2 a part is missing or corrupt, 3 load or install failed.
@@ -268,7 +269,7 @@ METADATA=(
 )
 
 if [ "$(id -u)" = 0 ]; then dir=/opt/llmstack; else dir=$HOME/llmstack; fi
-models_dir="" start=1 remove_parts=0 firewall=0
+models_dir="" start=1 remove_parts=0 firewall=1
 kit=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -277,6 +278,7 @@ while [ $# -gt 0 ]; do
     --runtime) RUNTIME=$2; shift ;;
     --no-start) start=0 ;;
     --firewall) firewall=1 ;;
+    --no-firewall) firewall=0 ;;
     --remove-parts) remove_parts=1 ;;
     -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)" >&2; exit 1 ;;
@@ -398,12 +400,16 @@ ln -sf "$dir/bin/llmstack" /usr/local/bin/llmstack 2>/dev/null || true
 step "Installing the stack ($RUNTIME)"
 bin/llmstack install || fail "llmstack install failed" 3
 bin/llmstack verify || fail "something is missing; see above" 3
-if [ "$firewall" = 1 ]; then
-  step "Strict Air-Gap firewall"
-  [ -f firewall/airgap.nft ] || fail "this kit has no firewall/airgap.nft (Strict Air-Gap Mode was off in LayerSmith)" 1
-  bin/llmstack firewall apply || fail "loading the firewall failed; nothing was started" 3
-elif [ -f firewall/airgap.nft ]; then
-  echo "NOTE: Strict Air-Gap firewall not loaded: sudo llmstack firewall apply (or setup.sh --firewall)."
+if [ "$firewall" = 1 ] && [ -f firewall/airgap.nft.in ]; then
+  step "Air-gap firewall: internal networks allowed, internet denied"
+  if [ "$(id -u)" = 0 ]; then
+    command -v nft >/dev/null 2>&1 || fail "nft is not installed: install nftables, or run setup.sh --no-firewall" 1
+    bin/llmstack firewall apply || fail "the firewall was not loaded, so nothing was started (setup.sh --no-firewall skips it)" 3
+  else
+    echo "WARNING: rootless install: the firewall needs root. Load it with: sudo $dir/bin/llmstack firewall apply"
+  fi
+elif [ -f firewall/airgap.nft.in ]; then
+  echo "NOTE: --no-firewall: the containers' traffic is not restricted. Load it later: sudo llmstack firewall apply"
 fi
 if [ "$start" = 1 ]; then
   step "Starting"

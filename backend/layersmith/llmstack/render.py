@@ -221,6 +221,7 @@ def env_example(recipe: dict, policy=None) -> str:
         "ADMIN_BIND=127.0.0.1",
         "# Secrets are not kept here: setup.sh writes secrets/webui.env (WEBUI_SECRET_KEY) and",
         "# secrets/grafana.env (GF_SECURITY_ADMIN_PASSWORD), readable by root only.",
+        *ag_stack.env_lines(policy),
         "# Seconds a model may take to load before its health check counts failures.",
         "LLMSTACK_MODEL_START_SECONDS=900",
         "",

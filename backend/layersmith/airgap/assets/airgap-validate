@@ -56,7 +56,18 @@ done
 [ -f "$conf" ] || die "$conf not found"
 # shellcheck source=/dev/null
 . "$conf"
-if [ -f "$STACK_DIR/.env" ]; then set -a; . "$STACK_DIR/.env"; set +a; fi
+# .env is read as KEY=VALUE lines, never executed (as bin/llmstack does).
+if [ -f "$STACK_DIR/.env" ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] && printf -v "${BASH_REMATCH[1]}" '%s' "${BASH_REMATCH[2]}"
+  done < "$STACK_DIR/.env"
+fi
+# The networks are set on this server (.env AIRGAP_*), not where the kit was built.
+if [ -n "${AIRGAP_INTERNAL_CIDRS:-}" ]; then
+  AG_ALLOWED="$(printf '%s %s %s' "$AIRGAP_INTERNAL_CIDRS" "${AIRGAP_DNS_SERVERS:-}" "${AIRGAP_NTP_SERVERS:-}" | tr ',' ' ') 127.0.0.0/8 ::1/128"
+fi
+AG_HOST_EGRESS=${AIRGAP_HOST_EGRESS:-${AG_HOST_EGRESS:-containers}}
+if [ -z "${AG_PUBLISH_ADDRESS:-}" ] && [ -n "${WEBUI_BIND:-}" ] && [ "$WEBUI_BIND" != 0.0.0.0 ]; then AG_PUBLISH_ADDRESS=$WEBUI_BIND; fi
 observe=${observe:-${AG_OBSERVE_SECONDS:-600}}
 RT=${AG_RUNTIME:-${LLMSTACK_RUNTIME:-podman}}
 case $RT in podman|docker) ;; *) die "runtime must be podman or docker" ;; esac
@@ -88,7 +99,7 @@ elif ! command -v nft >/dev/null; then
 elif asroot nft list table inet "$AG_TABLE" >/dev/null 2>&1; then
   hemit host.firewall host "nftables table inet $AG_TABLE loaded" pass "loaded ($(asroot nft list table inet "$AG_TABLE" | grep -c 'drop$') drop rules)"
 else
-  hemit host.firewall host "nftables table inet $AG_TABLE loaded" fail "not loaded: run 'llmstack firewall apply' as root"
+  hemit host.firewall host "nftables table inet $AG_TABLE loaded" fail "not loaded: sudo llmstack firewall apply"
 fi
 
 declare -A addr_of=()
@@ -265,6 +276,11 @@ static="$STACK_DIR/airgap/validate-meta.json"
   sed '$ s/}[[:space:]]*$//' "$static"
   printf ',"host":"%s","runtime":"%s","started":"%s","addresses":%s,"counters_delta":%s,' \
     "$(hostname | tr -cd 'A-Za-z0-9._-')" "$RT" "$started" "$addresses" "$counters_json"
+  jlist() { local out="" v; for v in $(printf '%s' "$1" | tr ',' ' '); do out+="${out:+,}\"$(esc "$v")\""; done; printf '[%s]' "$out"; }
+  # Later keys win: the networks this server really uses, not the ones the kit was built with.
+  printf '"allowed":%s,"clients":%s,"dns_servers":%s,"host_egress":"%s",' \
+    "$(jlist "$(printf '%s' "$AG_ALLOWED" | sed 's| 127.0.0.0/8 ::1/128$||')")" \
+    "$(jlist "${AIRGAP_CLIENT_CIDRS:-${AIRGAP_INTERNAL_CIDRS:-}}")" "$(jlist "${AIRGAP_DNS_SERVERS:-}")" "$AG_HOST_EGRESS"
   printf '"observation_ran":%s,"observation_note":"%s","observed_seconds":%s}\n' \
     "$observation_ran" "$(esc "$observation_note")" "$observed"
 } > "$out/meta.json"

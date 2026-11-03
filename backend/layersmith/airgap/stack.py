@@ -46,15 +46,59 @@ def published_ports(recipe: dict) -> list[int]:
     return [int(recipe["webui_port"])]
 
 
-def nft(recipe: dict, policy: Policy) -> str:
-    """The stack's ruleset. Rootless Podman's uid is filled in by `llmstack firewall apply`."""
+#: Placeholder networks the template is rendered with; llmstack replaces each set's elements from .env.
+_TEMPLATE_POLICY = Policy(strict=False, internal_cidrs=["192.0.2.0/24", "2001:db8::/32"],
+                          client_cidrs=["198.51.100.0/24", "2001:db8:1::/48"],
+                          dns_servers=["203.0.113.53", "2001:db8::53"])
+SET_PLACEHOLDERS = {"allowed4": "@ALLOWED4@", "allowed6": "@ALLOWED6@", "clients4": "@CLIENTS4@",
+                    "clients6": "@CLIENTS6@", "dns4": "@DNS4@", "dns6": "@DNS6@"}
+
+
+def nft_template(recipe: dict) -> str:
+    """The stack's ruleset as a template, completed on the GPU server from .env by `llmstack firewall`.
+
+    The networks are only known there, so the kit always carries the firewall and the server fills in
+    AIRGAP_INTERNAL_CIDRS, AIRGAP_CLIENT_CIDRS, AIRGAP_DNS_SERVERS, AIRGAP_NTP_SERVERS, the web UI port, the
+    rootless owner's uid and the host egress mode. A placeholder whose value is empty removes its line.
+    """
     ifaces = firewall.stack_interfaces(recipe["name"])
-    text = firewall.render(policy, table=firewall.table_name(recipe["name"]), interfaces=[ifaces["pattern"]],
-                           uids=[0], tcp_ports=published_ports(recipe),
-                           title=f"LayerSmith Strict Air-Gap firewall for the LLM stack '{recipe['name']}'")
-    # uid 0 is the placeholder render() accepts; llmstack replaces or removes the line.
-    return text.replace("meta skuid { 0 } jump host_egress",
-                        f"meta skuid {{ {UID_PLACEHOLDER} }} jump host_egress")
+    text = firewall.render(_TEMPLATE_POLICY, table=firewall.table_name(recipe["name"]),
+                           interfaces=[ifaces["pattern"]], uids=[0], tcp_ports=[int(recipe["webui_port"])],
+                           title=f"Strict Air-Gap firewall for the LLM stack '{recipe['name']}'")
+    out, current = [], None
+    for line in text.split("\n"):
+        stripped = line.strip()
+        if stripped.startswith("set ") and stripped.endswith("{"):
+            current = stripped.split()[1]
+        if current and stripped.startswith("elements = "):
+            line = f"        elements = {{ {SET_PLACEHOLDERS[current]} }}"
+        if stripped == "}":
+            current = None
+        if stripped.startswith(("# Allowed destinations:", "# Client networks", "# DNS only to:", "# Managed bridges:")):
+            continue
+        out.append(line)
+    text = "\n".join(out)
+    text = text.replace("# Internal networks: allowed.",
+                        "# Networks from .env (AIRGAP_*), filled in by llmstack firewall.\n# Internal networks: allowed.", 1)
+    text = text.replace(f"tcp dport {{ {int(recipe['webui_port'])} }}", "tcp dport { @WEBUI_PORT@ }")
+    return text.replace("meta skuid { 0 } jump host_egress", f"meta skuid {{ {UID_PLACEHOLDER} }} jump host_egress")
+
+
+def env_lines(policy: Policy) -> list[str]:
+    """.env defaults; empty values are proposed on the server by `llmstack firewall apply`."""
+    comma = lambda values: ",".join(str(v) for v in values)  # noqa: E731 - .env values never contain spaces
+    return [
+        "# Air gap: the host firewall (firewall/airgap.nft.in) setup.sh loads unless --no-firewall.",
+        "# Containers may reach these networks and nothing else; Open WebUI accepts clients from AIRGAP_CLIENT_CIDRS",
+        "# (empty: every internal network). Comma-separated CIDRs, IPv4 and IPv6. Left empty, `llmstack firewall",
+        "# apply` proposes RFC 1918 + ULA + this server's own subnets and the resolvers in /etc/resolv.conf.",
+        f"AIRGAP_INTERNAL_CIDRS={comma(policy.internal_cidrs)}",
+        f"AIRGAP_CLIENT_CIDRS={comma(policy.client_cidrs)}",
+        f"AIRGAP_DNS_SERVERS={comma(policy.dns_servers)}",
+        f"AIRGAP_NTP_SERVERS={comma(policy.ntp_servers)}",
+        "# containers: only the stack is blocked from the internet; host: this whole server (dedicated host).",
+        f"AIRGAP_HOST_EGRESS={policy.host_egress}",
+    ]
 
 
 def validate_conf(recipe: dict, image: str, policy: Policy, upload_url: str = "") -> str:
@@ -153,13 +197,9 @@ def validate_meta(recipe: dict, image: str, policy: Policy, build_id: str | None
 def files(recipe: dict, image: str, policy: Policy, build_id: str | None = None,
           upload_url: str = "") -> dict[str, tuple[str, int]]:
     out: dict[str, tuple[str, int]] = {}
-    errors, _ = policy.problems()
-    if policy.strict and not errors:
-        out["firewall/airgap.nft"] = (nft(recipe, policy), 0o644)
-    else:
-        reason = ("Strict Air-Gap Mode is off in LayerSmith" if not policy.strict else " ".join(errors))
-        out["firewall/README"] = (f"No firewall was generated: {reason}.\nTurn Strict Air-Gap Mode on under "
-                                  "Settings -> Network & Air-Gap Configuration and download the kit again.\n", 0o644)
+    # Always: the containers must not reach the internet once the kit is on the GPU server, whatever
+    # LayerSmith's own Strict Air-Gap setting (LayerSmith itself usually builds where the internet is open).
+    out["firewall/airgap.nft.in"] = (nft_template(recipe), 0o644)
     published = {"open-webui": [8080]}
     out["k8s/networkpolicy.yaml"] = (k8s.yaml(policy, recipe["name"], published), 0o644)
     out["airgap/validate.conf"] = (validate_conf(recipe, image, policy, upload_url), 0o644)

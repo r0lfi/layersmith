@@ -303,7 +303,7 @@ export function AirgapValidationPanel({ build, onChange }: { build: Build; onCha
   return (
     <Card title="Air-Gap Validation" actions={report && <VerdictPill verdict={report.verdict} />}>
       <p className="faint">
-        On the GPU server, after <span className="mono">setup.sh --firewall</span>:{" "}
+        On the GPU server (setup.sh has loaded the firewall unless <span className="mono">--no-firewall</span>):{" "}
         <span className="mono">sudo llmstack airgap-validate --upload {window.location.origin}</span> — or upload its{" "}
         <span className="mono">report.json</span> here. On a workstation, first{" "}
         <span className="mono">bash airgap-validate client http://&lt;server&gt;:3000/ &gt; client.json</span> and pass{" "}

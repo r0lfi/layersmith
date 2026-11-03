@@ -22,23 +22,20 @@ import subprocess
 
 import pytest
 
+import re
+
 from layersmith.airgap import firewall
 from layersmith.airgap import policy as ap
+from layersmith.llmstack import recipes, render
 
 pytestmark = pytest.mark.skipif(os.environ.get("LAYERSMITH_AIRGAP_LIVE") != "1" or not shutil.which("podman"),
                                 reason="opt-in: LAYERSMITH_AIRGAP_LIVE=1 and Podman")
 IMAGE = os.environ.get("LAYERSMITH_AIRGAP_LIVE_IMAGE", "docker.io/library/alpine:3.22")
 
-POLICY = ap.from_environment({
-    "STRICT_AIRGAP_MODE": "1",
-    "ALLOWED_INTERNAL_CIDRS": "10.92.0.0/24 fd92::/64",
-    "ALLOWED_LAN_CIDRS": "10.92.0.16/28 fd92::20/128",
-    "INTERNAL_DNS_SERVERS": "10.92.0.53",
-})
 
 SCENARIO = r'''
 set -eu
-apk add --no-cache -q nftables iproute2 python3 util-linux >/dev/null
+apk add --no-cache -q nftables iproute2 python3 util-linux coreutils sed gawk >/dev/null
 ok=0; bad=0
 check() {  # name expect(ok|blocked) command...
   local name=$1 expect=$2; shift 2
@@ -126,7 +123,11 @@ check "before: container -> internet IPv4" ok tcp ctr 203.0.113.10 443
 check "before: container -> internet IPv6" ok tcp ctr 2001:db8:ffff::10 443
 
 echo "== containers mode"
-nft -c -f /work/containers.nft && nft -f /work/containers.nft
+TABLE=$(sed -n 's/^table inet \([a-z0-9_]*\) {$/\1/p' /work/kit/firewall/airgap.nft.in | head -1)
+# As on a GPU server: the kit's template, filled from .env by llmstack, loaded as root.
+cp -r /work/kit /opt/llmstack
+llm() { PATH=/work/fakebin:$PATH bash /opt/llmstack/bin/llmstack "$@"; }
+llm firewall apply --yes
 check "container -> internet IPv4 tcp/443" blocked tcp ctr 203.0.113.10 443
 check "container -> internet IPv6 tcp/443" blocked tcp ctr 2001:db8:ffff::10 443
 check "container -> external DNS udp/53" blocked udpdns ctr 203.0.113.10
@@ -138,15 +139,16 @@ check "allowed client -> published port (IPv4)" ok tcpfrom lan 10.92.0.20 10.92.
 check "allowed client -> published port (IPv6)" ok tcpfrom lan fd92::20 fd92::1 3000
 check "other LAN host -> published port" blocked tcpfrom lan 10.92.0.99 10.92.0.1 3000
 check "host itself -> internet (containers mode leaves the host alone)" ok hosttcp 203.0.113.10 443
-blocked=$(nft list counter inet ls_airgap_live egress_blocked | grep -o 'packets [0-9]*' | awk '{print $2}')
-dns=$(nft list counter inet ls_airgap_live dns_blocked | grep -o 'packets [0-9]*' | awk '{print $2}')
+blocked=$(nft list counter inet "$TABLE" egress_blocked | grep -o 'packets [0-9]*' | awk '{print $2}')
+dns=$(nft list counter inet "$TABLE" dns_blocked | grep -o 'packets [0-9]*' | awk '{print $2}')
 check "egress counter counted the blocked attempts" ok test "${blocked:-0}" -gt 0
+check "llmstack firewall status reports it loaded" ok llm firewall status
 check "dns counter counted the blocked queries" ok test "${dns:-0}" -gt 0
 
-check "re-loading the ruleset is atomic and idempotent" ok nft -f /work/containers.nft
+check "re-loading the ruleset is atomic and idempotent" ok llm firewall apply --yes
 echo "== host mode"
-nft delete table inet ls_airgap_live
-nft -c -f /work/host.nft && nft -f /work/host.nft
+sed -i 's/^AIRGAP_HOST_EGRESS=.*/AIRGAP_HOST_EGRESS=host/' /opt/llmstack/.env
+llm firewall apply --yes
 check "host mode: host -> internet" blocked hosttcp 203.0.113.10 443
 check "host mode: host -> internal" ok hosttcp 10.92.0.80 80
 check "host mode: container -> internet" blocked tcp ctr 203.0.113.10 443
@@ -157,11 +159,29 @@ echo "RESULT ok=$ok bad=$bad"
 '''
 
 
+def make_kit(tmp_path):
+    """A real stack kit with the test networks in .env; its bridges renamed to the scenario's bridge."""
+    recipe = render.with_folders(recipes.resolve(recipes.default_request("lightweight")), {})
+    kit = tmp_path / "kit"
+    render.write_tree(kit, render.files(recipe, "localhost/llmstack-vllm:test", None, readme="", policy=ap.Policy()))
+    env = (kit / ".env.example").read_text()
+    for key, value in {"LLMSTACK_RUNTIME": "docker", "AIRGAP_INTERNAL_CIDRS": "10.92.0.0/24,fd92::/64",
+                       "AIRGAP_CLIENT_CIDRS": "10.92.0.16/28,fd92::20/128", "AIRGAP_DNS_SERVERS": "10.92.0.53",
+                       "AIRGAP_HOST_EGRESS": "containers"}.items():
+        env = re.sub(rf"(?m)^{key}=.*$", f"{key}={value}", env)
+    (kit / ".env").write_text(env)
+    template = kit / "firewall/airgap.nft.in"
+    template.write_text(template.read_text().replace(firewall.stack_interfaces(recipe["name"])["pattern"], "lsagtest01*"))
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    (fake / "docker").write_text("#!/bin/sh\nexit 0\n")
+    (fake / "docker").chmod(0o755)
+    for path in tmp_path.rglob("*"):
+        path.chmod(path.stat().st_mode | 0o044 | (0o011 if path.is_dir() else 0))
+
+
 def test_generated_ruleset_blocks_the_internet_and_keeps_the_internal_network(tmp_path):
-    (tmp_path / "containers.nft").write_text(firewall.render(
-        POLICY, table="ls_airgap_live", interfaces=["lsagtest01*"], tcp_ports=[3000]))
-    (tmp_path / "host.nft").write_text(firewall.render(
-        POLICY, table="ls_airgap_live", interfaces=["lsagtest01*"], tcp_ports=[3000], host_egress="host"))
+    make_kit(tmp_path)
     (tmp_path / "scenario.sh").write_text(SCENARIO)
     run = subprocess.run(["podman", "run", "--rm", "--privileged", "-v", f"{tmp_path}:/work:ro,z", IMAGE,
                           "sh", "-c", "apk add --no-cache -q bash >/dev/null && bash /work/scenario.sh"],

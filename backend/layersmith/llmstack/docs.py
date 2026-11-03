@@ -111,10 +111,15 @@ Podman: the units in `quadlet/` are installed by `llmstack install` and start af
 ## Air gap: internal allowed, internet denied
 
 Every component runs offline (no telemetry, update checks or downloads; `airgap/components.json` lists the
-settings and what remains external). When the kit was made with Strict Air-Gap Mode on, it also has:
+settings and what remains external). On top of that, setup.sh loads a host firewall before the stack starts:
+the containers may reach the internal networks in `.env` (AIRGAP_INTERNAL_CIDRS, AIRGAP_DNS_SERVERS) and
+nothing else, IPv4 and IPv6; Open WebUI stays open to the internal clients (AIRGAP_CLIENT_CIDRS, empty =
+every internal network). Left empty, the networks are proposed from RFC 1918, ULA, this server's own subnets
+and its resolvers, and written to `.env`. A systemd unit loads the firewall again at boot.
 
 ```bash
-sudo bash setup.sh --firewall           # load firewall/airgap.nft before starting
+sudo bash setup.sh                      # ... and the firewall (sudo bash setup.sh --no-firewall skips it)
+sudo llmstack firewall apply            # after editing AIRGAP_* in .env
 sudo llmstack firewall status           # is it loaded; blocked-traffic counters
 sudo llmstack airgap-validate           # Air-Gap Validation: internal tests, external tests per container,
                                         # then {_observe()}s of observed traffic; report in airgap/reports/

@@ -25,7 +25,7 @@
 #   llmstack logs SERVICE         router, envoy, sync, open-webui, vllm-ALIAS, prometheus, grafana
 #   llmstack uninstall            Podman: remove the units (volumes, models and this directory stay)
 #
-#   llmstack firewall apply       Strict Air-Gap: load firewall/airgap.nft (root): internal allowed, internet denied
+#   llmstack firewall apply       load the air-gap firewall (root; setup.sh does it): internal allowed, internet denied
 #   llmstack firewall status      is it loaded, and the blocked-traffic counters
 #   llmstack firewall show        the ruleset as it would be loaded on this host
 #   llmstack firewall remove      unload it
@@ -390,44 +390,156 @@ cmd_apply() {
 }
 
 # ------------------------------------------------------------- air gap
+#
+# The kit carries firewall/airgap.nft.in; the networks are filled in here, on the GPU server, from .env
+# (AIRGAP_*). Containers may reach the internal networks and nothing else; Open WebUI (published port)
+# accepts clients from the client networks only. A systemd unit loads it again at boot.
 
-FW_FILE=firewall/airgap.nft
-fw_table() { sed -n 's/^table inet \([a-z0-9_]*\) {$/\1/p' "$FW_FILE" | head -1; }
-fw_render() {
-  [ -f "$FW_FILE" ] || die "$FW_FILE is missing: build the stack with Strict Air-Gap Mode on in LayerSmith (see firewall/README)"
-  # Rootless Podman runs the containers' traffic as the stack's user; rootful stacks have no such line.
-  local owner; owner=$(stat -c %u "$STACK_DIR")
-  if [ "$RT" = podman ] && [ "$owner" != 0 ]; then
-    sed "s/@ROOTLESS_UIDS@/$owner/" "$FW_FILE"
-  else
-    sed '/@ROOTLESS_UIDS@/d' "$FW_FILE"
-  fi
+FW_TEMPLATE=firewall/airgap.nft.in
+FW_LOADED=firewall/airgap.loaded.nft
+FW_UNIT=/etc/systemd/system/$NAME-airgap-firewall.service
+fw_table() { sed -n 's/^table inet \([a-z0-9_]*\) {$/\1/p' "$FW_TEMPLATE" | head -1; }
+
+fw_list() {  # family(4|6) values... -> nft set elements, comma separated; dies on anything unsafe
+  local family=$1 out="" v; shift
+  for v in $(printf '%s' "$*" | tr ',;' '  '); do
+    case "$v" in */0|0.0.0.0|::) die "AIRGAP_*: $v would allow the whole internet; list the internal networks" ;; esac
+    if [[ "$v" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(/([0-9]|[12][0-9]|3[0-2]))?$ ]]; then
+      [ "$family" = 4 ] && out+="${out:+, }$v"
+    elif [[ "$v" =~ ^[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(/([0-9]{1,2}|1[01][0-9]|12[0-8]))?$ ]]; then
+      [ "$family" = 6 ] && out+="${out:+, }$v"
+    else
+      die "AIRGAP_*: '$v' is not an IPv4/IPv6 address or CIDR (in .env)"
+    fi
+  done
+  printf '%s' "$out"
 }
+
+fw_detect() {  # proposals for .env: internal networks and DNS servers of this server
+  local nets="" skip='^(docker|br-|podman|cni|lsag|virbr|veth|cali|flannel|vxlan|tun|tap|wg|lo$)'
+  nets=$(ip -o -4 route show proto kernel scope link 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $1, $(i+1)}' |
+         while read -r net dev; do [[ "$dev" =~ $skip ]] || echo "$net"; done)
+  nets+=" $(ip -o -6 route show proto kernel 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $1, $(i+1)}' |
+         while read -r net dev; do [[ "$dev" =~ $skip || "$net" == fe80* ]] || echo "$net"; done)"
+  DETECT_INTERNAL=$(printf '%s\n' 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fd00::/8 $nets | awk 'NF && !seen[$0]++' | paste -sd, -)
+  local resolv=/etc/resolv.conf
+  grep -q '^nameserver 127\.0\.0\.53' /etc/resolv.conf 2>/dev/null && [ -f /run/systemd/resolve/resolv.conf ] &&
+    resolv=/run/systemd/resolve/resolv.conf
+  DETECT_DNS=$(awk '$1=="nameserver" && $2 !~ /^(127\.|::1$)/ {print $2}' "$resolv" 2>/dev/null | awk '!seen[$0]++' | paste -sd, -)
+}
+
+env_set() {  # KEY VALUE: set it in .env (in place when the key is there) and in CONF
+  local line="$1=$2"
+  if grep -q "^$1=" .env 2>/dev/null; then
+    # No trailing comment: .env values are read raw, up to the end of the line.
+    sed -i "s|^$1=.*|$(printf '%s' "$line" | sed 's/[&|]/\\&/g')|" .env
+  else
+    echo "$line" >> .env
+  fi
+  CONF[$1]=$2
+}
+
+fw_values() {  # fill AIRGAP_* from .env, proposing and saving what is missing
+  if [ -z "$(conf AIRGAP_INTERNAL_CIDRS '')" ]; then
+    fw_detect
+    # Messages to stderr: `firewall show` prints the ruleset on stdout.
+    echo "==> No AIRGAP_INTERNAL_CIDRS in .env: proposing RFC 1918, ULA and this server's own subnets" >&2
+    env_set AIRGAP_INTERNAL_CIDRS "$DETECT_INTERNAL"
+    [ -n "$(conf AIRGAP_DNS_SERVERS '')" ] || env_set AIRGAP_DNS_SERVERS "$DETECT_DNS"
+  fi
+  AG_INTERNAL=$(conf AIRGAP_INTERNAL_CIDRS '')
+  AG_CLIENTS=$(conf AIRGAP_CLIENT_CIDRS '')
+  [ -n "$AG_CLIENTS" ] || AG_CLIENTS=$AG_INTERNAL
+  AG_DNS=$(conf AIRGAP_DNS_SERVERS '')
+  AG_NTP=$(conf AIRGAP_NTP_SERVERS '')
+  AG_EGRESS=$(conf AIRGAP_HOST_EGRESS containers)
+  case "$AG_EGRESS" in containers|host) ;; *) die "AIRGAP_HOST_EGRESS must be containers or host" ;; esac
+}
+
+fw_render() {
+  [ -f "$FW_TEMPLATE" ] || die "$FW_TEMPLATE is missing (kit from an older LayerSmith)"
+  fw_values
+  local a4 a6 c4 c6 d4 d6 owner expr=()
+  # die in $(...) only leaves the subshell: every list is checked explicitly.
+  a4=$(fw_list 4 "$AG_INTERNAL,$AG_DNS,$AG_NTP") || exit 1; a6=$(fw_list 6 "$AG_INTERNAL,$AG_DNS,$AG_NTP") || exit 1
+  c4=$(fw_list 4 "$AG_CLIENTS") || exit 1; c6=$(fw_list 6 "$AG_CLIENTS") || exit 1
+  d4=$(fw_list 4 "$AG_DNS") || exit 1; d6=$(fw_list 6 "$AG_DNS") || exit 1
+  [ -n "$a4$a6" ] || die "AIRGAP_INTERNAL_CIDRS is empty: nothing internal would be reachable"
+  for pair in "ALLOWED4=$a4" "ALLOWED6=$a6" "CLIENTS4=$c4" "CLIENTS6=$c6" "DNS4=$d4" "DNS6=$d6"; do
+    if [ -n "${pair#*=}" ]; then expr+=(-e "s|@${pair%%=*}@|${pair#*=}|"); else expr+=(-e "/@${pair%%=*}@/d"); fi
+  done
+  expr+=(-e "s|@WEBUI_PORT@|$WEBUI_PORT|")
+  owner=$(stat -c %u "$STACK_DIR")
+  if [ "$AG_EGRESS" = host ]; then
+    expr+=(-e "s|meta skuid { @ROOTLESS_UIDS@ } jump host_egress|jump host_egress|")
+  elif [ "$RT" = podman ] && [ "$owner" != 0 ]; then
+    expr+=(-e "s|@ROOTLESS_UIDS@|$owner|")   # rootless Podman: container traffic leaves as the owner
+  else
+    expr+=(-e "/@ROOTLESS_UIDS@/d")
+  fi
+  sed "${expr[@]}" "$FW_TEMPLATE"
+}
+
+fw_summary() {
+  echo "    internal networks (containers may reach): $AG_INTERNAL"
+  echo "    clients of Open WebUI (port $WEBUI_PORT):   ${CONF[AIRGAP_CLIENT_CIDRS]:-every internal network}"
+  echo "    DNS servers:                              ${AG_DNS:-none (containers resolve only each other)}"
+  echo "    host egress:                              $AG_EGRESS"
+  echo "    everything else, IPv4 and IPv6: blocked. Change these in $STACK_DIR/.env (AIRGAP_*)."
+}
+
 cmd_firewall() {
-  local sub=${1-status} table
-  command -v nft >/dev/null 2>&1 || die "nft is not installed (nftables)"
+  local sub=${1-status} table yes=0
+  [ "${2-}" = --yes ] && yes=1
+  command -v nft >/dev/null 2>&1 || die "nft is not installed (dnf/apt install nftables)"
+  table=$(fw_table)
   case "$sub" in
     show) fw_render ;;
     apply)
       [ "$(id -u)" = 0 ] || die "firewall apply needs root"
-      table=$(fw_table)
-      fw_render | nft -c -f - || die "nft rejected the ruleset; nothing was changed"
-      fw_render | nft -f - || die "loading the ruleset failed"
-      info "Loaded table inet $table. Internal networks and container-to-container traffic stay allowed."
-      info "Make it permanent: install -m 0644 <(llmstack firewall show) /etc/nftables/$table.nft and include it"
-      info "from /etc/sysconfig/nftables.conf (or /etc/nftables.conf), then: systemctl enable --now nftables"
-      ;;
+      fw_render > "$FW_LOADED.new" || { rm -f "$FW_LOADED.new"; exit 1; }
+      info "Air-gap firewall for $NAME:"; fw_summary
+      if [ "$yes" = 0 ] && [ -t 0 ]; then
+        local answer; read -r -p "Load it now? [Y/n] " answer
+        case "$answer" in [nN]*) rm -f "$FW_LOADED.new"; die "not loaded (sudo llmstack firewall apply when ready)" ;; esac
+      fi
+      nft -c -f "$FW_LOADED.new" || { rm -f "$FW_LOADED.new"; die "nft rejected the ruleset; nothing was changed"; }
+      mv -f "$FW_LOADED.new" "$FW_LOADED"
+      nft -f "$FW_LOADED" || die "loading the ruleset failed"
+      if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
+        cat > "$FW_UNIT" <<UNIT
+[Unit]
+Description=LLM stack $NAME: air-gap firewall (internal allowed, internet denied)
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target docker.service podman.service
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$(command -v nft) -f $STACK_DIR/$FW_LOADED
+ExecStop=-$(command -v nft) delete table inet $table
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+        systemctl daemon-reload && systemctl enable "$(basename "$FW_UNIT")" >/dev/null 2>&1 &&
+          info "Loaded table inet $table; $(basename "$FW_UNIT") loads it again at boot"
+      else
+        info "Loaded table inet $table (no systemd: load $STACK_DIR/$FW_LOADED at boot yourself)"
+      fi ;;
     status)
-      table=$(fw_table)
       if nft list table inet "$table" >/dev/null 2>&1; then
         info "table inet $table is loaded"; nft list counters table inet "$table" 2>/dev/null | grep -E 'counter|packets'
       else
-        echo "table inet $table is NOT loaded (llmstack firewall apply)"; return 1
+        echo "table inet $table is NOT loaded (sudo llmstack firewall apply)"; return 1
       fi ;;
     remove)
       [ "$(id -u)" = 0 ] || die "firewall remove needs root"
-      table=$(fw_table); nft delete table inet "$table" && info "Removed table inet $table" ;;
-    *) die "firewall apply|status|show|remove" ;;
+      systemctl disable "$(basename "$FW_UNIT")" >/dev/null 2>&1; rm -f "$FW_UNIT"; systemctl daemon-reload 2>/dev/null
+      nft delete table inet "$table" 2>/dev/null; info "Removed table inet $table: the containers' traffic is no longer restricted" ;;
+    *) die "firewall apply [--yes]|status|show|remove" ;;
   esac
 }
 

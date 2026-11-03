@@ -935,16 +935,18 @@ def _airgap_view(policy) -> dict:
         "allowed": airgap_firewall.describe_allowed(policy),
         "components": airgap_components.describe(policy.strict),
         "not_fully_offline": airgap_components.not_fully_offline(),
-        "enforcement": [
+        "enforcement": ([
             {"what": "Builds", "detail": "base images from the internal registry or local storage; pip/uv/npm/"
                                          "Hugging Face and apt/dnf/apk through internal mirrors; any other "
                                          "external URL stops the build before it starts"},
             {"what": "LayerSmith itself", "detail": "model downloads and upstream lookups only to internal hosts; "
                                                     "the scanner runs offline with --network none"},
-            {"what": "LLM stack kit", "detail": "offline settings for every component, ports on the publish "
-                                                "address, firewall/airgap.nft, k8s/networkpolicy.yaml, "
-                                                "Air-Gap Validation"},
-        ] if policy.strict else [],
+        ] if policy.strict else []) + [
+            {"what": "LLM stack kit (always)", "detail": "offline settings for every component; setup.sh loads "
+                                                         "the host firewall (networks from .env on the GPU "
+                                                         "server, --no-firewall skips it); NetworkPolicy; "
+                                                         "Air-Gap Validation"},
+        ],
     }
 
 

@@ -224,11 +224,12 @@ carries `llm-stack/`, the same deployment files, next to the vLLM image.
 
 Every kit is configured offline (vLLM usage statistics, Hugging Face, Open
 WebUI's update check and external features, Grafana's reporting, and the
-router's tracing, which v0.4.0 turns on by default, are all off). With Strict
-Air-Gap Mode on in LayerSmith the kit also brings the host firewall
-(`setup.sh --firewall`, `llmstack firewall`), a NetworkPolicy, Open WebUI on
-the internal publish address and `llmstack airgap-validate`. See
-[airgap.md](airgap.md).
+router's tracing, which v0.4.0 turns on by default, are all off), and
+`setup.sh` loads a host firewall by default: the containers reach the internal
+networks set in `.env` on the GPU server (`AIRGAP_*`, proposed when empty) and
+nothing else, while Open WebUI stays open to internal clients. `--no-firewall`
+skips it. Also: `llmstack firewall`, a NetworkPolicy and `llmstack
+airgap-validate`. See [airgap.md](airgap.md).
 
 ## Tests
 
