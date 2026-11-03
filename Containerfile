@@ -59,6 +59,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     LAYERSMITH_REVISION=${REVISION}
 
 COPY --from=cli /usr/local/bin/docker /usr/local/bin/docker
+# buildx is what makes `docker build` use BuildKit. Without it Docker falls
+# back to the legacy builder, which rejects the `COPY --chmod` that every
+# generated Containerfile uses.
+COPY --from=cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 
 # Debian fixes reach the archive before the python base image is rebuilt;
 # take them now, so a release does not ship a known, already fixed issue.

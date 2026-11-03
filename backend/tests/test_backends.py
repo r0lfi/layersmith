@@ -116,6 +116,29 @@ def test_docker_uses_platform_and_disables_cache():
     assert "--pull=never" not in build_argv and "--layers=false" not in build_argv
 
 
+def test_docker_requires_buildkit():
+    """Generated Containerfiles use COPY --chmod, which the legacy builder rejects."""
+    backend = DockerBackend()
+    assert backend._env()["DOCKER_BUILDKIT"] == "1"
+    assert "--progress=plain" in backend._build_args("amd64")
+
+
+def test_docker_without_buildx_is_not_available():
+    backend = DockerBackend()
+
+    def run(args, on_log=None, timeout=None):
+        if args[0] == "buildx":
+            raise BuildError("docker: 'buildx' is not a docker command")
+        return "29.0.0"
+    backend._run = run  # type: ignore[method-assign]
+    ok, detail = backend.available()
+    assert not ok and "buildx" in detail
+
+    backend._run = lambda args, on_log=None, timeout=None: (  # type: ignore[method-assign]
+        "github.com/docker/buildx v0.30.1 abc" if args[0] == "buildx" else "29.0.0")
+    assert backend.available() == (True, "docker 29.0.0, buildx v0.30.1")
+
+
 def test_docker_export_and_load_command(tmp_path):
     backend = DockerBackend()
     recorder = Recorder(backend)

@@ -46,6 +46,10 @@ class CliBackend:
     def _save_args(self, destination: Path, archive_format: str) -> list[str]:
         raise NotImplementedError
 
+    def _env(self) -> dict | None:
+        """Environment for the runtime CLI; None inherits LayerSmith's own."""
+        return None
+
     def load_command(self, archive_name: str) -> str:
         """The command a recipient runs to load an exported archive."""
         return f"{self.binary} load -i {archive_name}"
@@ -55,14 +59,15 @@ class CliBackend:
     def _run(self, args: list[str], on_log: LogSink | None = None, timeout: int | None = None) -> str:
         argv = [self.binary, *args]
         if on_log is None:
-            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout or 120)
+            done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout or 120,
+                                  env=self._env())
             if done.returncode != 0:
                 raise BuildError((done.stderr or done.stdout or "").strip()[:2000] or f"{argv[0]} failed")
             return done.stdout
         on_log("$ " + " ".join(argv))
         collected: list[str] = []
         with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                              bufsize=1) as process:
+                              bufsize=1, env=self._env()) as process:
             try:
                 for line in process.stdout:
                     line = line.rstrip("\n")
