@@ -71,6 +71,13 @@ export default function Dashboard() {
               cluster and generate Slurm batch scripts.
             </div>
           </button>
+          <button className="tile tile-gpu" onClick={() => navigate("/projects/new?category=llm-stack")}>
+            <div className="tile-title tile-title-icon"><GpuIcon /> LLM Inference Stack</div>
+            <div className="tile-sub">
+              Open WebUI, vLLM Semantic Router and several vLLM models: pick models, build, export, and chat with
+              automatic model selection on an air-gapped GPU server.
+            </div>
+          </button>
           <button className="tile" onClick={() => navigate("/projects/new?category=openshift")}>
             <div className="tile-title">OpenShift Admin Toolkit</div>
             <div className="tile-sub">

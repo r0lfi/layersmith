@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""llmstack-serve: start `vllm serve` for one model of an LLM Inference Stack.
+
+The container's environment (config/models/<alias>.env on the host) says
+which model and how; this program turns it into `vllm serve` arguments, shows
+them, and replaces itself with vLLM. With arguments of its own it passes them
+to `vllm serve` unchanged, like the upstream image's entrypoint.
+
+    LLMSTACK_MODEL                    /models/<folder> (required)
+    LLMSTACK_SERVED_MODEL_NAME        the name clients and the router use (required)
+    LLMSTACK_PORT                     8000
+    LLMSTACK_MAX_MODEL_LEN            --max-model-len
+    LLMSTACK_GPU_MEMORY_UTILIZATION   --gpu-memory-utilization (share of the whole GPU)
+    LLMSTACK_TENSOR_PARALLEL_SIZE     --tensor-parallel-size
+    LLMSTACK_MAX_NUM_SEQS             --max-num-seqs
+    LLMSTACK_MAX_NUM_BATCHED_TOKENS   --max-num-batched-tokens
+    LLMSTACK_DTYPE                    --dtype (auto, bfloat16, float16)
+    LLMSTACK_QUANTIZATION             --quantization (empty: read from the model)
+    LLMSTACK_KV_CACHE_DTYPE           --kv-cache-dtype (auto, fp8)
+    LLMSTACK_TOOL_CALL_PARSER         --enable-auto-tool-choice --tool-call-parser
+    LLMSTACK_REASONING_PARSER         --reasoning-parser
+    LLMSTACK_ENABLE_PREFIX_CACHING    1 / 0
+    LLMSTACK_TRUST_REMOTE_CODE        1 only for a model whose code you have reviewed
+
+    llmstack-serve --print     show the arguments as JSON and exit
+"""
+
+import json
+import os
+import re
+import sys
+
+NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+WORD = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
+PATH = re.compile(r"^/[A-Za-z0-9._/-]{1,250}$")
+
+
+def fail(message: str, code: int = 2) -> None:
+    print(f"llmstack-serve: {message}", file=sys.stderr)
+    sys.exit(code)
+
+
+def env(name: str, default: str = "") -> str:
+    return os.environ.get(name, default).strip()
+
+
+def number(name: str, kind=int, low=None, high=None):
+    value = env(name)
+    if not value:
+        return None
+    try:
+        parsed = kind(value)
+    except ValueError:
+        fail(f"{name}={value!r} is not a number")
+    if (low is not None and parsed < low) or (high is not None and parsed > high):
+        fail(f"{name}={value} is out of range ({low}-{high})")
+    return parsed
+
+
+def word(name: str, allowed=None):
+    value = env(name)
+    if not value:
+        return None
+    if not WORD.match(value) or (allowed and value not in allowed):
+        fail(f"{name}={value!r} is not allowed")
+    return value
+
+
+def arguments() -> list[str]:
+    model = env("LLMSTACK_MODEL")
+    served = env("LLMSTACK_SERVED_MODEL_NAME")
+    if not PATH.match(model) or ".." in model:
+        fail("LLMSTACK_MODEL must be an absolute path such as /models/Qwen3-8B")
+    if not NAME.match(served):
+        fail("LLMSTACK_SERVED_MODEL_NAME must be lower case letters, digits and '-'")
+    argv = [model, "--served-model-name", served, "--host", "0.0.0.0",
+            "--port", str(number("LLMSTACK_PORT", int, 1, 65535) or 8000)]
+    for flag, name, kind, low, high in (
+            ("--max-model-len", "LLMSTACK_MAX_MODEL_LEN", int, 256, 10_000_000),
+            ("--gpu-memory-utilization", "LLMSTACK_GPU_MEMORY_UTILIZATION", float, 0.01, 0.99),
+            ("--tensor-parallel-size", "LLMSTACK_TENSOR_PARALLEL_SIZE", int, 1, 64),
+            ("--max-num-seqs", "LLMSTACK_MAX_NUM_SEQS", int, 1, 4096),
+            ("--max-num-batched-tokens", "LLMSTACK_MAX_NUM_BATCHED_TOKENS", int, 256, 1_048_576)):
+        value = number(name, kind, low, high)
+        if value is not None:
+            argv += [flag, str(value)]
+    for flag, name, allowed in (("--dtype", "LLMSTACK_DTYPE", ("auto", "bfloat16", "float16")),
+                                ("--quantization", "LLMSTACK_QUANTIZATION", None),
+                                ("--kv-cache-dtype", "LLMSTACK_KV_CACHE_DTYPE", ("auto", "fp8"))):
+        value = word(name, allowed)
+        if value and not (flag != "--quantization" and value == "auto"):
+            argv += [flag, value]
+    tool = word("LLMSTACK_TOOL_CALL_PARSER")
+    if tool:
+        argv += ["--enable-auto-tool-choice", "--tool-call-parser", tool]
+    reasoning = word("LLMSTACK_REASONING_PARSER")
+    if reasoning:
+        argv += ["--reasoning-parser", reasoning]
+    argv.append("--enable-prefix-caching" if env("LLMSTACK_ENABLE_PREFIX_CACHING", "1") != "0"
+                else "--no-enable-prefix-caching")
+    if env("LLMSTACK_TRUST_REMOTE_CODE") == "1":
+        argv.append("--trust-remote-code")
+    return argv
+
+
+def main() -> None:
+    if len(sys.argv) > 1 and sys.argv[1] != "--print":
+        os.execvp("vllm", ["vllm", "serve", *sys.argv[1:]])
+    argv = arguments()
+    if sys.argv[1:] == ["--print"]:
+        print(json.dumps(argv))
+        return
+    model = argv[0]
+    if not os.path.isfile(os.path.join(model, "config.json")):
+        fail(f"{model}/config.json not found: the model is not installed where the stack expects it "
+             "(see LLMSTACK_MODELS_DIR and `llmstack verify` on the host)", 3)
+    print("+ vllm serve " + " ".join(argv), flush=True)
+    os.execvp("vllm", ["vllm", "serve", *argv])
+
+
+if __name__ == "__main__":
+    main()

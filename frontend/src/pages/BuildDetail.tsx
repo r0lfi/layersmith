@@ -9,6 +9,7 @@ import { GpuKit } from "../components/GpuKit";
 import { AiMlPanel } from "../components/AiMl";
 import { OpenShiftPanel } from "../components/OpenShift";
 import { OpencodePanel } from "../components/Opencode";
+import { LlmStackPanel } from "../components/LlmStack";
 import { BuildDownloadLinks, CopyLink } from "../components/DownloadLinks";
 
 function LogLine({ line }: { line: string }) {
@@ -256,6 +257,7 @@ export default function BuildDetail() {
       {build.openshift && <OpenShiftPanel build={build} />}
       {build.opencode && <OpencodePanel build={build} />}
       {build.aiml && <AiMlPanel build={build} onChange={(aiml) => setData({ ...build, aiml })} reload={reload} />}
+      {build.aiml?.recipe?.stack && <LlmStackPanel buildId={build.id} aiml={build.aiml} buildReady={build.status === "ready"} />}
       {build.gpu_benchmark && build.status === "ready" && build.has_export && <GpuKit buildId={build.id} />}
 
       {build.status === "ready" && (

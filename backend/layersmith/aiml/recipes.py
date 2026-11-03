@@ -15,7 +15,7 @@ from layersmith.core.spec import DIGEST_RE, InvalidSpec, parse_reference
 
 PACKAGE_DIR = Path(__file__).with_name("packages")
 MODES = ("import", "custom")
-REQUEST_KEYS = {"template", "version", "mode", "tools", "pip", "base", "family", "pip_index_url"}
+REQUEST_KEYS = {"template", "version", "mode", "tools", "pip", "base", "family", "pip_index_url", "stack"}
 
 
 @lru_cache(maxsize=None)
@@ -171,6 +171,11 @@ def resolve(request: dict | None) -> dict:
                         "the RTX PRO 6000 it runs only through PTX JIT compilation (slow first start), which "
                         "TensorFlow does not document. Validate it with the GPU test on the worker.")
 
+    stack = None
+    if request.get("stack") is not None:
+        stack = _stack(request, template_id, mode, install + extra)
+        warnings += stack["warnings"]
+
     family = entry.get("family") or template["family"]
     compressed = entry.get("compressed_gb")
     # podman save writes layers uncompressed; an unpacked image is typically
@@ -207,7 +212,28 @@ def resolve(request: dict | None) -> dict:
         "compressed_gb": compressed,
         "sources": entry.get("sources", []),
         "verified": catalog.VERIFIED if base["verified"] else None,
+        "stack": stack,
     }
+
+
+def _stack(request: dict, template_id: str, mode: str, install: list[str]) -> dict:
+    """An LLM Inference Stack on the vLLM template: the verified base plus the stack's own programs.
+
+    Nothing is pip-installed for it, so the base's PyTorch, CUDA and vLLM stay exactly as published.
+    """
+    from layersmith.llmstack import recipes as stack_recipes  # imported here: it is optional to this module
+
+    if template_id != "vllm":
+        raise AimlError("An LLM Inference Stack is built on the vLLM template")
+    if mode != "custom":
+        raise AimlError("An LLM Inference Stack adds its entrypoint to the vLLM image: use 'Build a custom image'")
+    if install:
+        raise AimlError("An LLM Inference Stack keeps the verified vLLM image unchanged: remove the extra Python "
+                        "packages (vLLM, PyTorch and CUDA are already in it)")
+    try:
+        return stack_recipes.resolve(request["stack"])
+    except stack_recipes.LlmStackError as exc:
+        raise AimlError(f"LLM Inference Stack: {exc}") from exc
 
 
 #: Distributions worth showing in the wizard's "already in the base image" list.
@@ -220,6 +246,9 @@ HIGHLIGHT = {catalog.normalise(t["pip"]) for t in catalog.TOOLS} | {
 
 def default_names(recipe: dict) -> dict:
     """Suggested project name, repository and tag, e.g. layersmith-pytorch-cuda13.4 / 1.0.0."""
+    if recipe.get("stack"):
+        name = recipe["stack"]["name"]
+        return {"name": name, "repository": f"localhost/{name}-vllm", "tag": "1.0.0"}
     short = {"nvidia-pytorch": "pytorch", "nvidia-cuda": "cuda", "vllm": "vllm", "tensorflow": "tensorflow",
              "custom": "ai"}[recipe["template"]]
     cuda = f"-cuda{recipe['cuda_short']}" if recipe.get("cuda_short") else ""
@@ -229,5 +258,10 @@ def default_names(recipe: dict) -> dict:
 
 def summary(recipe: dict) -> dict:
     """The small, stable part of a recipe a build record and its labels carry."""
-    return {key: recipe[key] for key in ("template", "template_version", "version", "mode", "cuda",
-                                         "framework", "framework_version", "python", "install")}
+    result = {key: recipe[key] for key in ("template", "template_version", "version", "mode", "cuda",
+                                           "framework", "framework_version", "python", "install")}
+    if recipe.get("stack"):
+        from layersmith.llmstack import recipes as stack_recipes
+
+        result["stack"] = stack_recipes.summary(recipe["stack"])
+    return result

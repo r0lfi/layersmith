@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""llmstack-sync: keep vLLM Semantic Router to the models that are ready.
+
+Runs as its own small container next to the router, with no container
+socket and no GPU: every few seconds it asks each model server for /health
+(over the stack's internal network), and whenever the set of ready models
+or routing-policy.yaml changes it writes a new router configuration. The
+router watches that file and reloads it by itself.
+
+  * a model joins after one healthy answer and leaves after two failed ones,
+    so a single slow reply does not flap the configuration;
+  * an invalid routing-policy.yaml is reported and the last good
+    configuration stays in place;
+  * a model listed in `drain` next to the configuration is taken out first,
+    so `llmstack model stop` never sends a request to a model that is stopping;
+  * status.json next to the configuration says what is ready and where each
+    route goes now (`llmstack status` reads it).
+
+Environment: LLMSTACK_STACK, LLMSTACK_POLICY, LLMSTACK_OUT, LLMSTACK_INTERVAL
+(seconds, default 5). `llmstack-sync --once` checks and writes once.
+"""
+
+import json
+import os
+import signal
+import sys
+import time
+import urllib.request
+from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+import llmstack_routerconfig as rc  # noqa: E402 - beside this program in the image
+
+STACK = os.environ.get("LLMSTACK_STACK", "/stack/stack.yaml")
+POLICY = os.environ.get("LLMSTACK_POLICY", "/stack/routing-policy.yaml")
+OUT = os.environ.get("LLMSTACK_OUT", "/out/config.yaml")
+INTERVAL = max(1.0, float(os.environ.get("LLMSTACK_INTERVAL", "5")))
+#: New models are added together once none has joined for this long: each router reload re-embeds every
+#: example on the CPU, so models finishing one by one at startup should not cause one reload each.
+#: Removals are never delayed.
+SETTLE = max(0.0, float(os.environ.get("LLMSTACK_SETTLE", "8")))
+FAILS_TO_DROP = 2
+ROUTER = os.environ.get("LLMSTACK_ROUTER", "http://router:8080").rstrip("/")
+#: Aliases `llmstack model stop` is about to stop: routed to no longer, before the container goes away.
+DRAIN = os.path.join(os.path.dirname(OUT), "drain")
+running = True
+
+
+def log(message: str) -> None:
+    print(f"{datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')} llmstack-sync: {message}", flush=True)
+
+
+def load(path: str) -> dict:
+    with open(path, encoding="utf-8") as handle:
+        text = handle.read()
+    try:
+        import yaml  # PyYAML is part of vLLM's own dependencies
+    except ImportError:
+        return json.loads(text)
+    return yaml.safe_load(text) or {}
+
+
+def healthy(endpoint: str, alias: str) -> bool:
+    try:
+        with urllib.request.urlopen(f"http://{endpoint}/health", timeout=3) as response:
+            if response.status != 200:
+                return False
+        with urllib.request.urlopen(f"http://{endpoint}/v1/models", timeout=3) as response:
+            served = {m.get("id") for m in json.load(response).get("data", [])}
+        return alias in served
+    except Exception:
+        return False
+
+
+def router_ready() -> bool:
+    """The router answers /ready (with its management token, which bearer mode needs for /ready)."""
+    request = urllib.request.Request(f"{ROUTER}/ready",
+                                     headers={"Authorization": f"Bearer {os.environ.get('VSR_MGMT_TOKEN', '')}"})
+    try:
+        with urllib.request.urlopen(request, timeout=3) as response:
+            return response.status == 200
+    except Exception:
+        return False
+
+
+def draining() -> set[str]:
+    try:
+        with open(DRAIN, encoding="utf-8") as handle:
+            return {line.strip() for line in handle if line.strip() and not line.startswith("#")}
+    except OSError:
+        return set()
+
+
+def write_atomic(path: str, text: str) -> bool:
+    try:
+        with open(path, encoding="utf-8") as handle:
+            if handle.read() == text:
+                return False
+    except OSError:
+        pass
+    temporary = f"{path}.tmp-{os.getpid()}"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.chmod(temporary, 0o644)
+    os.replace(temporary, path)
+    return True
+
+
+def stop(*_):
+    global running
+    running = False
+
+
+def main() -> int:
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    once = "--once" in sys.argv
+    ready: set[str] = set()
+    failures: dict[str, int] = {}
+    last_problem = None
+    routable: set[str] = set()
+    drained: set[str] = set()
+    joining: dict[str, float] = {}
+    router_was_ready = False
+    first_round = True
+    status_path = os.path.join(os.path.dirname(OUT), "status.json")
+    log(f"watching {STACK} and {POLICY}; writing {OUT}")
+    while running:
+        problem = None
+        try:
+            stack, policy = load(STACK), load(POLICY)
+            models = rc.normalise_stack(stack)["models"]
+            for model in models:
+                alias = model["alias"]
+                if healthy(model["endpoint"], alias):
+                    failures[alias] = 0
+                    if alias not in ready and alias not in joining:
+                        log(f"{alias} is ready")
+                        joining[alias] = time.monotonic()
+                elif alias in joining:
+                    joining.pop(alias)
+                elif alias in ready:
+                    failures[alias] = failures.get(alias, 0) + 1
+                    if failures[alias] >= FAILS_TO_DROP:
+                        ready.discard(alias)
+                        log(f"{alias} stopped answering; no longer routed to")
+            # On the first round (sync just started or restarted) what answers is ready at once: waiting would
+            # hand the router an empty configuration for no reason.
+            if joining and (once or first_round or time.monotonic() - max(joining.values()) >= SETTLE):
+                ready |= set(joining)
+                joining.clear()
+            ready &= {m["alias"] for m in models}
+            drained = draining() & ready
+            routable = ready - drained
+            text = rc.render(stack, policy, routable)
+            # The router reads its configuration at start and then watches for changes. A change written while
+            # it was still starting (loading its classifiers) or down is not seen, so every time it becomes
+            # ready the file is written again, which makes it reload the current state.
+            ready_now = once or router_ready()
+            if ready_now and not router_was_ready and not once:
+                text += f"# refreshed when the router became ready: {datetime.now(timezone.utc).isoformat()}\n"
+                log("router is ready; handing it the current configuration")
+            router_was_ready = ready_now
+            if write_atomic(OUT, text):
+                log(f"router configuration written; routed to: {', '.join(sorted(routable)) or 'none'}"
+                    + (f" (draining: {', '.join(sorted(drained))})" if drained else ""))
+            routes = rc.route_summary(stack, policy, routable)
+        except (OSError, ValueError, rc.PolicyError) as exc:
+            problem = f"{type(exc).__name__}: {exc}"
+            routes = []
+        except Exception as exc:  # anything from a hand-edited YAML file
+            problem = f"{type(exc).__name__}: {exc}"
+            routes = []
+        first_round = False
+        if problem and problem != last_problem:
+            log(f"keeping the previous router configuration: {problem}")
+        last_problem = problem
+        write_atomic(status_path, json.dumps({
+            "updated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "ready": sorted(routable), "healthy": sorted(ready), "draining": sorted(drained), "routes": routes,
+            "problem": problem}, indent=2) + "\n")
+        if once:
+            return 1 if problem else 0
+        deadline = time.monotonic() + INTERVAL
+        while running and time.monotonic() < deadline:
+            time.sleep(0.2)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

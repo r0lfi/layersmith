@@ -7,6 +7,7 @@ import GpuBenchmarkWizard from "./GpuBenchmarkWizard";
 import AiMlWizard from "./AiMlWizard";
 import OpenShiftWizard from "./OpenShiftWizard";
 import OpencodeWizard from "./OpencodeWizard";
+import LlmStackWizard from "./LlmStackWizard";
 
 const STEPS = ["Purpose", "Base", "Version", "Tools", "Packages", "Files", "Scripts", "Image", "Review"] as const;
 
@@ -71,6 +72,8 @@ const CATEGORIES = [
     description: "NVIDIA PyTorch, CUDA, vLLM and TensorFlow images for Podman and Slurm, exported for air-gapped GPU clusters" },
   { id: "openshift", name: "OpenShift Admin Toolkit",
     description: "oc, kubectl, Helm, k9s, OpenShift AI and GPU tools in one rootless image for Podman and Distrobox" },
+  { id: "llm-stack", name: "LLM Inference Stack",
+    description: "Open WebUI, vLLM Semantic Router and several vLLM models: automatic model selection on an air-gapped GPU server" },
   { id: "opencode", name: "opencode Shared Terminal",
     description: "The opencode coding agent in one always-running container; users just type opencode on the host" },
   { id: "llm-training", name: "LLM Training & Fine-tuning",
@@ -81,7 +84,7 @@ const CATEGORIES = [
 
 export default function NewProject() {
   const [params, setParams] = useSearchParams();
-  const category = ["ai-ml", "openshift", "opencode", "llm-training", "gpu-benchmark"].includes(params.get("category") ?? "")
+  const category = ["ai-ml", "llm-stack", "openshift", "opencode", "llm-training", "gpu-benchmark"].includes(params.get("category") ?? "")
     ? params.get("category")! : "general";
   const setCategory = (id: string) =>
     setParams((current) => {
@@ -109,6 +112,8 @@ export default function NewProject() {
         <AiMlWizard onLeave={() => setCategory("general")} />
       ) : category === "openshift" ? (
         <OpenShiftWizard onLeave={() => setCategory("general")} />
+      ) : category === "llm-stack" ? (
+        <LlmStackWizard onLeave={() => setCategory("general")} />
       ) : category === "opencode" ? (
         <OpencodeWizard onLeave={() => setCategory("general")} />
       ) : category === "llm-training" ? (

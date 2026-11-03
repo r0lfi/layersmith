@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""llmstack-route: see where vLLM Semantic Router sends a request, and why.
+
+    llmstack-route preview "Skriv et Python-skript som teller ord"
+    llmstack-route suite [tests/routing-suite.json]
+    llmstack-route chat "What is 2+2?" [--model vllm-sr/auto]
+
+preview  asks the router's routing preview (POST /api/v1/routing/preview):
+         the decision, the model it selects and the signals that matched,
+         without generating an answer.
+suite    runs every prompt of the routing test suite through preview and
+         compares the decision with the expected route.
+chat     sends a real request through Envoy, as Open WebUI does, and shows
+         which model answered.
+
+Prompts are sent to the router only; nothing is logged or stored here.
+"""
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+
+ROUTER = os.environ.get("LLMSTACK_ROUTER", "http://router:8080").rstrip("/")
+LISTENER = os.environ.get("LLMSTACK_LISTENER", "http://envoy:8899").rstrip("/")
+SUITE = os.environ.get("LLMSTACK_SUITE", "/stack/tests/routing-suite.json")
+
+
+def post(url: str, payload: dict, timeout: float = 60, token: str = "llmstack-internal") -> tuple[int, dict, dict]:
+    request = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": f"Bearer {token}"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, dict(response.headers), json.load(response)
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.load(exc)
+        except ValueError:
+            body = {"error": exc.reason}
+        return exc.code, dict(exc.headers or {}), body
+
+
+def preview(prompt: str, model: str) -> dict:
+    # The management API wants the router's own token (secrets/router.env on the host).
+    code, _, body = post(f"{ROUTER}/api/v1/routing/preview", {"model": model, "text": prompt},
+                         token=os.environ.get("VSR_MGMT_TOKEN", ""))
+    decision = body.get("decision_result") or {}
+    matched = decision.get("matched_signals") or {}
+    signals = sorted(f"{kind}:{name}" for kind, names in matched.items() if isinstance(names, list)
+                     for name in names)
+    return {"http": code, "decision": decision.get("decision_name") or body.get("routing_decision"),
+            "model": body.get("selected_model"), "status": body.get("selection_status"),
+            "candidates": body.get("recommended_models") or [], "signals": signals,
+            "confidences": body.get("signal_confidences") or {}, "errors": body.get("signal_errors") or {},
+            "error": body.get("error") or body.get("decision_error")}
+
+
+def show(result: dict) -> None:
+    if result["http"] != 200:
+        print(f"Router answered HTTP {result['http']}: {result.get('error')}")
+        return
+    print(f"decision : {result['decision']}")
+    print(f"model    : {result['model'] or '(none: immediate response)'}"
+          + (f"   candidates in order: {', '.join(result['candidates'])}" if result["candidates"] else ""))
+    print(f"signals  : {', '.join(result['signals']) or 'none matched'}")
+    top = sorted(result["confidences"].items(), key=lambda kv: -kv[1])[:6]
+    if top:
+        print("scores   : " + ", ".join(f"{k}={v:.2f}" for k, v in top))
+    for key, message in result["errors"].items():
+        print(f"error    : {key}: {message}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    one = sub.add_parser("preview")
+    one.add_argument("prompt")
+    one.add_argument("--model", default="vllm-sr/auto")
+    one.add_argument("--json", action="store_true")
+    many = sub.add_parser("suite")
+    many.add_argument("file", nargs="?", default=SUITE)
+    many.add_argument("--json", action="store_true")
+    chat = sub.add_parser("chat")
+    chat.add_argument("prompt")
+    chat.add_argument("--model", default="vllm-sr/auto")
+    chat.add_argument("--max-tokens", type=int, default=128)
+    args = parser.parse_args()
+
+    if args.command == "preview":
+        result = preview(args.prompt, args.model)
+        print(json.dumps(result, ensure_ascii=False)) if args.json else show(result)
+        return 0 if result["http"] == 200 else 1
+
+    if args.command == "suite":
+        with open(args.file, encoding="utf-8") as handle:
+            suite = json.load(handle)
+        rows, failed = [], 0
+        for case in suite["cases"]:
+            result = preview(case["prompt"], suite.get("auto_model", "vllm-sr/auto"))
+            ok = result["http"] == 200 and result["decision"] == case["expect"]
+            failed += 0 if ok else 1
+            rows.append({**case, "decision": result["decision"], "model": result["model"],
+                         "signals": result["signals"], "ok": ok})
+        if args.json:
+            print(json.dumps({"passed": len(rows) - failed, "failed": failed, "cases": rows}, ensure_ascii=False))
+        else:
+            for row in rows:
+                print(f"{'PASS' if row['ok'] else 'FAIL'}  [{row['lang']}] expect {row['expect']:<9} got "
+                      f"{str(row['decision']):<14} -> {str(row['model']):<12} {row['prompt'][:60]}")
+                if not row["ok"]:
+                    print(f"        matched: {', '.join(row['signals']) or 'nothing'}")
+            print(f"\n{len(rows) - failed}/{len(rows)} routed as expected")
+        return 0 if failed == 0 else 1
+
+    code, headers, body = post(f"{LISTENER}/v1/chat/completions", {
+        "model": args.model, "messages": [{"role": "user", "content": args.prompt}],
+        "max_tokens": args.max_tokens, "temperature": 0}, timeout=600)
+    if code != 200:
+        print(f"HTTP {code}: {json.dumps(body, ensure_ascii=False)[:500]}")
+        return 1
+    message = ((body.get("choices") or [{}])[0].get("message") or {})
+    lower = {k.lower(): v for k, v in headers.items()}
+    print(f"answered by : {body.get('model')}")
+    for header in ("x-vsr-selected-model", "x-vsr-selected-decision", "x-vsr-selected-reasoning"):
+        if header in lower:
+            print(f"{header} : {lower[header]}")
+    print(f"tokens      : {json.dumps(body.get('usage') or {})}")
+    print()
+    print((message.get("content") or "").strip())
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

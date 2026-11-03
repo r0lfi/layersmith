@@ -27,6 +27,7 @@ include = ["layersmith*"]
 "layersmith.aiml" = ["assets/*", "packages/*.json"]
 "layersmith.openshift" = ["assets/**/*", "host/*"]
 "layersmith.opencode" = ["assets/**/*"]
+"layersmith.llmstack" = ["assets/**/*"]
 "layersmith.gpu_benchmark" = ["runtime/*.py", "runtime/**/*.py", "runtime/tui/*.tcss", "runtime/bin/*", "runtime/scripts/*"]
 
 [tool.pytest.ini_options]

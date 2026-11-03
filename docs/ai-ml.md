@@ -8,6 +8,9 @@ air-gap bundle and scanning as any other.
 
 **Dashboard → Quick build → AI / ML / GPU**, or **Create image → AI / ML / GPU**.
 
+Several models behind one chat with automatic model selection: the
+[LLM Inference Stack](llm-stack.md) builds on the vLLM template below.
+
 ## Templates
 
 | Template | Base image (verified 2026-10-27) | Purpose |

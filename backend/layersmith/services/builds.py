@@ -190,7 +190,11 @@ def manifest_for(project: Project, build: Build, export_sha: str | None = None) 
                      "version": ai_recipe["version"], "mode": ai_recipe["mode"], "cuda": ai_recipe["cuda"],
                      "framework_version": ai_recipe["framework_version"], "requested": ai_recipe["install"],
                      "verified_base": ai_recipe["base"]["verified"],
-                     "basic_test": (((build.checks or {}).get("results") or {}).get("basic") or {}).get("status")}}
+                     "basic_test": (((build.checks or {}).get("results") or {}).get("basic") or {}).get("status"),
+                     **({"llm_stack": {**_stack_summary(ai_recipe["stack"]),
+                                       "self_test": (((build.checks or {}).get("results") or {}).get("stack")
+                                                     or {}).get("status")}}
+                        if ai_recipe.get("stack") else {})}}
            if ai_recipe else {}),
         **({"openshift": {**_openshift_summary(os_recipe),
                           "checks": {k: v.get("status") for k, v in ((build.checks or {}).get("results") or {}).items()},
@@ -205,6 +209,12 @@ def manifest_for(project: Project, build: Build, export_sha: str | None = None) 
                                               .get("info") or {}).get("tools") or []}}}
            if oc_recipe else {}),
     }
+
+
+def _stack_summary(recipe: dict) -> dict:
+    from layersmith.llmstack import recipes
+
+    return recipes.summary(recipe)
 
 
 def _openshift_summary(recipe: dict) -> dict:
@@ -654,7 +664,27 @@ class BuildService:
         result["source"] = "layersmith"
         results["basic"] = result
         self._emit(build_id, f"Basic test: {result['status'].upper()}")
+        if recipe.get("stack"):
+            results["stack"] = self._stack_selftest(build_id, reference, runner)
         return {"results": results}
+
+    def _stack_selftest(self, build_id: str, reference: str, runner) -> dict:
+        """The LLM Inference Stack's own check in the new image: serve arguments, flags, router config."""
+        from layersmith.aiml import checks
+
+        self._emit(build_id, "--> Stack self-test (vllm serve arguments, router configuration; no GPU, no network)")
+        try:
+            code, output = runner(reference, [], lambda line: self._emit(build_id, line), timeout=15 * 60,
+                                  entrypoint="/usr/local/bin/llmstack-selftest")
+        except Exception as exc:
+            code, output = 1, str(exc)
+        result = checks.parse_output(output) or {
+            "check": "stack", "status": "failed", "info": {},
+            "steps": [{"name": "run", "status": "failed", "detail": f"no result line (exit status {code}): "
+                                                                      f"{output[-300:]}"}]}
+        result["source"] = "layersmith"
+        self._emit(build_id, f"Stack self-test: {result['status'].upper()}")
+        return result
 
     def run_openshift_checks(self, build_id: str, reference: str, runs: list[dict] | None = None) -> dict:
         """The image check as root and the user check as an unprivileged uid; never fails the build.
@@ -777,6 +807,13 @@ class BuildService:
                                             encoding="utf-8")
         shutil.copy2(aiml_render.CHECK_SCRIPT, target / "layersmith-aiml-check")
         (target / "layersmith-aiml-check").chmod(0o755)
+        if recipe.get("stack"):
+            from layersmith.llmstack import docs as stack_docs, render as stack_render
+
+            stack = stack_render.with_folders(recipe["stack"], {})
+            image = build.image_ref or "IMAGE"
+            stack_render.write_tree(staging / "llm-stack", stack_render.files(
+                stack, image, build.image_id, readme=stack_docs.markdown(stack, image)))
 
     # -------------------------------------------------------- air-gap
 
@@ -850,6 +887,10 @@ class BuildService:
                                     + ("  aiml/README.md          Load, run and test on the GPU host; Slurm\n"
                                        "  aiml/sbom.cdx.json       CycloneDX SBOM; packages.json, requirements.lock\n"
                                        if aiml_recipe(build.spec) else "")
+                                    + ("  llm-stack/README.md     The LLM Inference Stack: compose.yaml, Quadlet units,\n"
+                                       "                           router and Envoy configuration, bin/llmstack. The other\n"
+                                       "                           images and the models come with the Stack kit.\n"
+                                       if (aiml_recipe(build.spec) or {}).get("stack") else "")
                                     + ("  openshift/README.md     The openshift-admin command, Distrobox, clusters, versions\n"
                                        "  openshift/install-host.sh  bash openshift/install-host.sh --archive image/...\n"
                                        "  openshift/openshift-admin.ini  distrobox assemble create --file ...\n"

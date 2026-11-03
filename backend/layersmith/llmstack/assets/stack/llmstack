@@ -1,0 +1,412 @@
+#!/usr/bin/env bash
+# llmstack - run the LLM Inference Stack built by LayerSmith (Podman Quadlet or Docker Compose).
+#
+#   llmstack install              Podman: install the Quadlet units (systemd); both: create directories
+#   llmstack up                   start the stack; models that start automatically come up one by one
+#   llmstack down                 stop everything (data, chats and models stay)
+#   llmstack status               containers, ready models, where each route goes now
+#   llmstack health               router, Envoy, every model and Open WebUI answer
+#   llmstack verify               images have the expected IDs, models are installed
+#   llmstack gpu                  free GPU memory next to each model's budget
+#
+#   llmstack model list
+#   llmstack model start ALIAS [--force]   start a model (refused when its GPU memory is not free)
+#   llmstack model stop ALIAS              take it out of routing first, then stop it
+#   llmstack model restart ALIAS
+#   llmstack model switch FROM TO          stop FROM, then start TO (small GPUs)
+#   llmstack model autostart ALIAS on|off  Podman: start it after a reboot or not
+#
+#   llmstack route "PROMPT"       which route and model the router would choose, and why
+#   llmstack test-routing         the routing test suite (tests/routing-suite.json)
+#   llmstack chat "PROMPT" [--model NAME]   a real request through the router
+#   llmstack test                 /v1/models + /v1/chat/completions on every model and through the router,
+#                                 Open WebUI -> router, then the routing suite
+#   llmstack apply                check routing-policy.yaml and hand it to the router now
+#   llmstack logs SERVICE         router, envoy, sync, open-webui, vllm-ALIAS, prometheus, grafana
+#   llmstack uninstall            Podman: remove the units (volumes, models and this directory stay)
+#
+# Nothing here downloads anything: images and models must already be on this host (setup.sh).
+
+set -u -o pipefail
+
+STACK_DIR=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)
+cd "$STACK_DIR" || exit 1
+
+# .env is read as KEY=VALUE lines only; it is never executed.
+declare -A CONF=()
+if [ -f .env ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    [[ "$line" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || continue
+    CONF[${BASH_REMATCH[1]}]=${BASH_REMATCH[2]}
+  done < .env
+fi
+conf() { local value=${CONF[$1]-}; printf '%s' "${value:-$2}"; }
+
+NAME=$(conf LLMSTACK_NAME llmstack)
+RUNTIME=$(conf LLMSTACK_RUNTIME podman)
+MODELS_DIR=$(conf LLMSTACK_MODELS_DIR "$STACK_DIR/models")
+CACHE_DIR=$(conf LLMSTACK_CACHE_DIR "$STACK_DIR/cache")
+WEBUI_PORT=$(conf WEBUI_PORT 3000)
+WEBUI_BIND=$(conf WEBUI_BIND 0.0.0.0)
+START_SECONDS=$(conf LLMSTACK_MODEL_START_SECONDS 900)
+DRAIN_FILE=config/router/drain
+STATUS_FILE=config/router/status.json
+CORE=(router envoy sync open-webui)
+OPTIONAL=()
+for svc in prometheus grafana dcgm-exporter; do
+  { [ -f "quadlet/$NAME-$svc.container" ] || grep -q "^  $svc:" compose.yaml; } && OPTIONAL+=("$svc")
+done
+
+die() { echo "llmstack: $*" >&2; exit 1; }
+info() { echo "==> $*"; }
+
+case "$RUNTIME" in
+  podman) RT=podman ;;
+  docker) RT=docker ;;
+  *) die "LLMSTACK_RUNTIME must be podman or docker (in .env)" ;;
+esac
+command -v "$RT" >/dev/null 2>&1 || die "$RT is not installed"
+
+if [ "$(id -u)" = 0 ]; then SYSTEMCTL=(systemctl); UNIT_DIR=/etc/containers/systemd
+else SYSTEMCTL=(systemctl --user); UNIT_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/containers/systemd; fi
+
+# alias service autostart gpus gpu_memory_gib folder local_path
+declare -a ALIASES=()
+declare -A M_SERVICE=() M_AUTO=() M_GPUS=() M_MEM=() M_FOLDER=() M_LOCAL=()
+while IFS=$'\t' read -r alias service auto gpus mem folder local; do
+  [[ -z "$alias" || "$alias" == \#* ]] && continue
+  ALIASES+=("$alias"); M_SERVICE[$alias]=$service; M_AUTO[$alias]=$auto; M_GPUS[$alias]=$gpus
+  M_MEM[$alias]=$mem; M_FOLDER[$alias]=$folder; M_LOCAL[$alias]=$local
+done < models.tsv
+
+known() { [ -n "${M_SERVICE[$1]-}" ] || die "no model '$1' in this stack (models: ${ALIASES[*]})"; }
+container() { printf '%s-%s' "$NAME" "$1"; }
+compose() { docker compose --project-directory "$STACK_DIR" -f "$STACK_DIR/compose.yaml" "$@"; }
+in_sync() { $RT exec "$(container sync)" "$@"; }
+
+state_of() {  # running/healthy/starting/unhealthy/exited/absent
+  local name; name=$(container "$1")
+  local out; out=$($RT inspect --format '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' \
+    "$name" 2>/dev/null) || { echo absent; return; }
+  set -- $out
+  if [ "$1" = running ] && [ -n "${2-}" ]; then echo "$2"; else echo "$1"; fi
+}
+
+wait_healthy() {  # service timeout
+  local deadline=$((SECONDS + $2)) state
+  while [ $SECONDS -lt $deadline ]; do
+    state=$(state_of "$1")
+    case "$state" in
+      healthy) return 0 ;;
+      exited|absent|unhealthy) echo "  $1: $state; last log lines:" >&2
+        $RT logs --tail 30 "$(container "$1")" >&2 2>&1; return 1 ;;
+    esac
+    sleep 5
+  done
+  echo "  $1 did not become healthy within $2 s" >&2; return 1
+}
+
+unit_start() { "${SYSTEMCTL[@]}" start "$(container "$1").service"; }
+unit_stop() { "${SYSTEMCTL[@]}" stop "$(container "$1").service"; }
+
+start_service() {  # service [wait]
+  if [ "$RT" = podman ]; then
+    unit_start "$1" || return 1
+  else
+    compose --profile on-demand up -d --no-deps "$1" || return 1
+    [ "${2-}" = wait ] && { wait_healthy "$1" "$((START_SECONDS + 120))" || return 1; }
+  fi
+  return 0
+}
+
+stop_service() {
+  if [ "$RT" = podman ]; then unit_stop "$1"; else compose --profile on-demand stop "$1"; fi
+}
+
+drain_add() { mkdir -p config/router; grep -qx "$1" "$DRAIN_FILE" 2>/dev/null || echo "$1" >> "$DRAIN_FILE"; }
+drain_remove() { [ -f "$DRAIN_FILE" ] && { grep -vx "$1" "$DRAIN_FILE" > "$DRAIN_FILE.tmp"; mv -f "$DRAIN_FILE.tmp" "$DRAIN_FILE"; }; return 0; }
+routed() { grep -A40 '"ready"' "$STATUS_FILE" 2>/dev/null | sed -n '/"ready"/,/]/p' | grep -q "\"$1\""; }
+
+# What the router itself serves: its /v1/models comes from the configuration it has loaded, so this
+# also covers the time it needs to reload (re-embedding the routing examples takes a while on CPU).
+listed() {
+  in_sync python3 -c "import json,sys,urllib.request as u; sys.exit(0 if '$1' in [m['id'] for m in json.load(u.urlopen('http://envoy:8899/v1/models', timeout=5))['data']] else 1)" 2>/dev/null
+}
+
+wait_routed() {  # alias yes|no seconds
+  local deadline=$((SECONDS + $3))
+  while [ $SECONDS -lt $deadline ]; do
+    if routed "$1" && listed "$1"; then [ "$2" = yes ] && return 0
+    elif ! routed "$1" && ! listed "$1"; then [ "$2" = no ] && return 0; fi
+    sleep 2
+  done
+  return 1
+}
+
+gpu_free_mib() {  # gpu index -> free MiB, or empty when nvidia-smi is not available
+  command -v nvidia-smi >/dev/null 2>&1 || return 0
+  nvidia-smi --query-gpu=index,memory.free --format=csv,noheader,nounits 2>/dev/null |
+    awk -F', *' -v g="$1" '$1 == g { print $2 }'
+}
+
+check_memory() {  # alias -> 0 when its budget is free on every GPU it uses
+  local alias=$1 gpu need free ok=0
+  need=$(awk -v m="${M_MEM[$alias]}" 'BEGIN { printf "%d", m * 1024 }')
+  IFS=, read -ra gpus <<<"${M_GPUS[$alias]}"
+  for gpu in "${gpus[@]}"; do
+    free=$(gpu_free_mib "$gpu")
+    if [ -z "$free" ]; then echo "  (nvidia-smi not available: GPU memory not checked)"; return 0; fi
+    if [ "$free" -lt "$need" ]; then
+      echo "  GPU $gpu: $free MiB free, $alias needs $need MiB (${M_MEM[$alias]} GiB)"; ok=1
+    fi
+  done
+  return $ok
+}
+
+# ----------------------------------------------------------------- commands
+
+cmd_install() {
+  mkdir -p "$CACHE_DIR" config/router secrets
+  for alias in "${ALIASES[@]}"; do mkdir -p "$CACHE_DIR/$alias"; done
+  [ -f .env ] || die ".env is missing: copy .env.example to .env (setup.sh does this)"
+  for f in secrets/webui.env secrets/router.env; do [ -f "$f" ] || die "$f is missing (setup.sh creates it)"; done
+  if [ "$RT" = docker ]; then
+    docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed"
+    info "Docker: nothing to install; 'llmstack up' starts the stack, and running containers come back after a reboot"
+    return 0
+  fi
+  local version; version=$(podman version --format '{{.Client.Version}}' 2>/dev/null)
+  [ "${version%%.*}" -ge 5 ] 2>/dev/null || die "Podman $version: the Quadlet units need Podman 5 or newer"
+  mkdir -p "$UNIT_DIR"
+  local esc_dir esc_models esc_cache
+  esc_dir=$(printf '%s' "$STACK_DIR" | sed 's/[&|]/\\&/g')
+  esc_models=$(printf '%s' "$MODELS_DIR" | sed 's/[&|]/\\&/g')
+  esc_cache=$(printf '%s' "$CACHE_DIR" | sed 's/[&|]/\\&/g')
+  for unit in quadlet/*; do
+    sed -e "s|@LLMSTACK_DIR@|$esc_dir|g" -e "s|@LLMSTACK_MODELS_DIR@|$esc_models|g" \
+        -e "s|@LLMSTACK_CACHE_DIR@|$esc_cache|g" -e "s|@WEBUI_BIND@|$WEBUI_BIND|g" \
+        -e "s|@WEBUI_PORT@|$WEBUI_PORT|g" -e "s|@LLMSTACK_MODEL_START_SECONDS@|$START_SECONDS|g" \
+        "$unit" > "$UNIT_DIR/$(basename "$unit")"
+  done
+  "${SYSTEMCTL[@]}" daemon-reload || die "systemctl daemon-reload failed"
+  if [ -x /usr/libexec/podman/quadlet ]; then
+    local args=(-dryrun); [ "$(id -u)" = 0 ] || args+=(-user)
+    /usr/libexec/podman/quadlet "${args[@]}" >/dev/null 2>quadlet-errors.txt ||
+      { cat quadlet-errors.txt >&2; die "Quadlet rejected a unit"; }
+    rm -f quadlet-errors.txt
+  fi
+  [ "$(id -u)" = 0 ] || loginctl show-user "$USER" -p Linger 2>/dev/null | grep -q yes ||
+    echo "NOTE: rootless: 'sudo loginctl enable-linger $USER' lets the stack start at boot without a login."
+  info "Installed $(ls quadlet | wc -l) units in $UNIT_DIR. Start with: llmstack up"
+}
+
+cmd_up() {
+  info "Starting ${CORE[*]} ${OPTIONAL[*]}"
+  if [ "$RT" = podman ]; then
+    for svc in "${CORE[@]}" "${OPTIONAL[@]}"; do unit_start "$svc" || die "$svc did not start (journalctl ${SYSTEMCTL[1]-} -u $(container "$svc"))"; done
+  else
+    compose up -d --no-deps "${CORE[@]}" "${OPTIONAL[@]}" || die "docker compose up failed"
+  fi
+  for alias in "${ALIASES[@]}"; do
+    [ "${M_AUTO[$alias]}" = 1 ] || continue
+    case "$(state_of "${M_SERVICE[$alias]}")" in healthy) info "$alias is already running"; continue ;; esac
+    info "Starting model $alias (waits until it answers; loading can take minutes)"
+    drain_remove "$alias"
+    start_service "${M_SERVICE[$alias]}" wait || echo "WARNING: $alias did not start; see: llmstack logs ${M_SERVICE[$alias]}" >&2
+  done
+  info "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  (the first account becomes admin)"
+  sleep 2; cmd_status
+}
+
+cmd_down() {
+  for alias in "${ALIASES[@]}"; do drain_add "$alias"; done
+  sleep 6
+  if [ "$RT" = podman ]; then
+    for alias in "${ALIASES[@]}"; do unit_stop "${M_SERVICE[$alias]}" 2>/dev/null; done
+    for svc in "${OPTIONAL[@]}" open-webui sync envoy router; do unit_stop "$svc" 2>/dev/null; done
+  else
+    compose --profile on-demand stop
+  fi
+  rm -f "$DRAIN_FILE"
+  info "Stopped. Data, chats and models are kept."
+}
+
+cmd_status() {
+  printf '%-22s %s\n' SERVICE STATE
+  for svc in "${CORE[@]}" "${OPTIONAL[@]}"; do printf '%-22s %s\n' "$svc" "$(state_of "$svc")"; done
+  for alias in "${ALIASES[@]}"; do
+    printf '%-22s %-10s gpu %-5s %5s GiB  %s%s\n' "${M_SERVICE[$alias]}" "$(state_of "${M_SERVICE[$alias]}")" \
+      "${M_GPUS[$alias]}" "${M_MEM[$alias]}" "$( [ "${M_AUTO[$alias]}" = 1 ] && echo autostart || echo on-demand)" \
+      "$(routed "$alias" && echo ', routed' || true)"
+  done
+  echo
+  if [ "$(state_of sync)" = running ] || [ "$(state_of sync)" = healthy ]; then
+    $RT exec -i "$(container sync)" python3 - <<'PY' 2>/dev/null || cat "$STATUS_FILE" 2>/dev/null
+import json
+s = json.load(open("/out/status.json"))
+print(f"Router routes to: {', '.join(s['ready']) or 'no model (requests get a clear error)'}"
+      + (f"   draining: {', '.join(s['draining'])}" if s.get("draining") else ""))
+for r in s["routes"]:
+    print(f"  {r['route']:<10} -> {' > '.join(r['models']) or '(skipped: no ready model)'}")
+if s.get("problem"):
+    print(f"PROBLEM: {s['problem']}")
+print(f"(updated {s['updated_at']})")
+PY
+  else
+    echo "The sync service is not running: the router keeps its last configuration."
+  fi
+}
+
+http_ok() {  # the sync container has the router's management token
+  in_sync python3 -c "import os,sys,urllib.request as u; sys.exit(0 if u.urlopen(u.Request('$1', headers={'Authorization': 'Bearer ' + os.environ.get('VSR_MGMT_TOKEN', '')}), timeout=5).status == 200 else 1)" 2>/dev/null
+}
+
+cmd_health() {
+  local bad=0
+  check() { if "$@"; then echo "  OK    $label"; else echo "  FAIL  $label"; bad=1; fi; }
+  label="router ready (router:8080/ready)"; check http_ok http://router:8080/ready
+  label="Envoy lists models (envoy:8899/v1/models)"; check http_ok http://envoy:8899/v1/models
+  for alias in "${ALIASES[@]}"; do
+    case "$(state_of "${M_SERVICE[$alias]}")" in absent|exited) echo "  --    $alias: not running"; continue ;; esac
+    label="$alias (${M_SERVICE[$alias]}:8000/health)"; check http_ok "http://${M_SERVICE[$alias]}:8000/health"
+  done
+  label="Open WebUI -> router ($(container open-webui) reaches envoy:8899/v1/models)"
+  check $RT exec "$(container open-webui)" curl -fsS -o /dev/null http://envoy:8899/v1/models
+  label="Open WebUI on the host (http://127.0.0.1:$WEBUI_PORT/health)"
+  check curl -fsS -o /dev/null "http://127.0.0.1:$WEBUI_PORT/health"
+  return $bad
+}
+
+cmd_verify() {
+  local bad=0 id ref expected kind
+  while IFS=$'\t' read -r kind ref expected _; do
+    [[ -z "$kind" || "$kind" == \#* ]] && continue
+    id=$($RT image inspect --format '{{.Id}}' "$ref" 2>/dev/null)
+    if [ -z "$id" ]; then echo "  MISSING  $ref"; bad=1
+    elif [ "$expected" != - ] && [ "${id#sha256:}" != "${expected#sha256:}" ]; then
+      echo "  WRONG    $ref has ID $id, expected $expected"; bad=1
+    else echo "  OK       $ref"; fi
+  done < images.tsv
+  for alias in "${ALIASES[@]}"; do
+    local dir=${M_LOCAL[$alias]}; [ "$dir" = - ] && dir=$MODELS_DIR/${M_FOLDER[$alias]}
+    if [ -f "$dir/config.json" ]; then echo "  OK       model $alias: $dir"; else echo "  MISSING  model $alias: $dir/config.json"; bad=1; fi
+  done
+  for router_model in "$MODELS_DIR"/router/*/; do
+    [ -d "$router_model" ] || { echo "  MISSING  router models in $MODELS_DIR/router"; bad=1; break; }
+    if [ -d "$router_model/.cache/huggingface/download" ]; then echo "  OK       router model $(basename "$router_model")"
+    else echo "  WRONG    router model $(basename "$router_model"): no Hugging Face metadata (re-run setup.sh)"; bad=1; fi
+  done
+  return $bad
+}
+
+cmd_gpu() {
+  command -v nvidia-smi >/dev/null 2>&1 || die "nvidia-smi is not available on this host"
+  nvidia-smi --query-gpu=index,name,memory.used,memory.free,memory.total,utilization.gpu --format=csv
+  echo
+  for alias in "${ALIASES[@]}"; do
+    printf '  %-12s gpu %-5s budget %6s GiB  %s\n' "$alias" "${M_GPUS[$alias]}" "${M_MEM[$alias]}" "$(state_of "${M_SERVICE[$alias]}")"
+  done
+}
+
+model_start() {
+  local alias=$1 force=${2-}
+  known "$alias"
+  case "$(state_of "${M_SERVICE[$alias]}")" in healthy) info "$alias is already running"; drain_remove "$alias"; return 0 ;; esac
+  if ! check_memory "$alias"; then
+    [ "$force" = --force ] || die "not enough free GPU memory for $alias. Stop another model first (llmstack model switch OTHER $alias), or --force"
+  fi
+  info "Starting $alias (waits until it answers)"
+  start_service "${M_SERVICE[$alias]}" wait || die "$alias did not start; see: llmstack logs ${M_SERVICE[$alias]}"
+  drain_remove "$alias"
+  wait_routed "$alias" yes 300 && info "$alias is ready and routed to" || echo "WARNING: $alias runs but the router has not picked it up yet; see: llmstack status"
+}
+
+model_stop() {
+  local alias=$1
+  known "$alias"
+  info "Taking $alias out of routing"
+  drain_add "$alias"
+  wait_routed "$alias" no 300 || echo "WARNING: the router did not confirm within 5 minutes; stopping anyway"
+  sleep 2  # requests already on their way finish against the old configuration
+  info "Stopping $alias"
+  stop_service "${M_SERVICE[$alias]}"
+  drain_remove "$alias"
+}
+
+cmd_model() {
+  local sub=${1-list}; shift || true
+  case "$sub" in
+    list)
+      for alias in "${ALIASES[@]}"; do
+        printf '%-12s %-10s gpus %-5s %6s GiB  %s\n' "$alias" "$(state_of "${M_SERVICE[$alias]}")" "${M_GPUS[$alias]}" \
+          "${M_MEM[$alias]}" "$( [ "${M_AUTO[$alias]}" = 1 ] && echo autostart || echo on-demand)"
+      done ;;
+    start) [ $# -ge 1 ] || die "model start ALIAS"; model_start "$1" "${2-}" ;;
+    stop) [ $# -ge 1 ] || die "model stop ALIAS"; model_stop "$1" ;;
+    restart) [ $# -ge 1 ] || die "model restart ALIAS"; model_stop "$1"; model_start "$1" --force ;;
+    switch) [ $# -ge 2 ] || die "model switch FROM TO"; model_stop "$1"; sleep 3; model_start "$2" ;;
+    autostart)
+      [ $# -ge 2 ] || die "model autostart ALIAS on|off"; known "$1"
+      [ "$RT" = podman ] || die "Docker restarts the containers that were running before a reboot; start or stop the model instead"
+      local unit="$UNIT_DIR/$(container "${M_SERVICE[$1]}").container"
+      [ -f "$unit" ] || die "$unit is not installed (llmstack install)"
+      sed -i '/^\[Install\]$/,$d' "$unit"
+      [ "$2" = on ] && printf '[Install]\nWantedBy=default.target\n' >> "$unit"
+      "${SYSTEMCTL[@]}" daemon-reload
+      awk -F'\t' -v a="$1" -v v="$([ "$2" = on ] && echo 1 || echo 0)" 'BEGIN{OFS="\t"} $1==a {$3=v} {print}' models.tsv > models.tsv.tmp &&
+        mv -f models.tsv.tmp models.tsv
+      info "$1 autostart: $2" ;;
+    *) die "model list|start|stop|restart|switch|autostart" ;;
+  esac
+}
+
+cmd_test() {
+  local bad=0
+  info "Each running model: /v1/models and /v1/chat/completions"
+  for alias in "${ALIASES[@]}"; do
+    case "$(state_of "${M_SERVICE[$alias]}")" in absent|exited) echo "  $alias: not running, skipped"; continue ;; esac
+    echo "-- $alias"
+    $RT exec "$(container "${M_SERVICE[$alias]}")" llmstack-modeltest --model "$alias" || bad=1
+  done
+  info "Through the router (vllm-sr/auto)"
+  in_sync llmstack-modeltest --base http://envoy:8899 --model vllm-sr/auto || bad=1
+  info "Open WebUI can reach the router"
+  $RT exec "$(container open-webui)" curl -fsS http://envoy:8899/v1/models -o /dev/null && echo "PASS  open-webui -> envoy:8899/v1/models" || { echo "FAIL  open-webui -> router"; bad=1; }
+  info "Routing suite"
+  in_sync llmstack-route suite || bad=1
+  return $bad
+}
+
+cmd_apply() {
+  info "Checking routing-policy.yaml and writing the router configuration"
+  in_sync llmstack-sync --once && info "Applied; the router reloads it by itself (llmstack test-routing to see the effect)"
+}
+
+cmd_uninstall() {
+  [ "$RT" = podman ] || die "Docker: 'docker compose down' in $STACK_DIR removes the containers"
+  cmd_down || true
+  for unit in quadlet/*; do rm -f "$UNIT_DIR/$(basename "$unit")"; done
+  "${SYSTEMCTL[@]}" daemon-reload
+  info "Units removed. Volumes ($NAME-webui-data ...), models and $STACK_DIR are kept."
+}
+
+command=${1-help}; shift || true
+case "$command" in
+  install) cmd_install ;;
+  up|start) cmd_up ;;
+  down|stop) cmd_down ;;
+  status) cmd_status ;;
+  health) cmd_health ;;
+  verify) cmd_verify ;;
+  gpu) cmd_gpu ;;
+  model) cmd_model "$@" ;;
+  route) [ $# -ge 1 ] || die 'route "PROMPT"'; in_sync llmstack-route preview "$@" ;;
+  test-routing) in_sync llmstack-route suite ;;
+  chat) [ $# -ge 1 ] || die 'chat "PROMPT" [--model NAME]'; in_sync llmstack-route chat "$@" ;;
+  test) cmd_test ;;
+  apply) cmd_apply ;;
+  logs) [ $# -ge 1 ] || die "logs SERVICE"; $RT logs --tail 200 -f "$(container "$1")" ;;
+  uninstall) cmd_uninstall ;;
+  help|-h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" ;;
+  *) die "unknown command $command (llmstack help)" ;;
+esac

@@ -126,7 +126,7 @@ export interface ModelCatalog {
 
 export interface DownloadFile {
   name: string;
-  kind: "part" | "script" | "checksum";
+  kind: "part" | "script" | "checksum" | "archive";
   size?: number;
   sha256?: string;
   url: string;
@@ -599,6 +599,7 @@ export interface AimlRecipe {
   template: string;
   template_name: string;
   template_version: number;
+  stack?: StackRecipe | null;
   framework: string;
   version: string;
   mode: "import" | "custom";
@@ -693,6 +694,7 @@ export interface AimlDetail {
   offline: { verify: string; load: string; list: string; run: { podman: string; note: string }; gpu_test: string };
   slurm_defaults: SlurmParams;
   target: Record<string, string | string[]>;
+  stack_test?: { status: string; steps: { name: string; status: string; detail: string }[] } | null;
 }
 
 export interface OpenShiftTool {
@@ -1026,6 +1028,14 @@ export const api = {
   openshiftResolve: (openshift: OpenShiftRequest) =>
     request<OpenShiftResolve>("/openshift/resolve", { method: "POST", body: JSON.stringify({ openshift }) }),
   openshiftFileUrl: (buildId: string, name: string) => `/api/builds/${buildId}/openshift/files/${name}`,
+  stackCatalog: () => request<StackCatalog>("/llm-stack/catalog"),
+  stackResolve: (stack: StackRequest) =>
+    request<StackResolve>("/llm-stack/resolve", { method: "POST", body: JSON.stringify({ stack }) }),
+  stackModelFacts: (repoId: string, revision = "main") =>
+    request<{ ok: boolean; error?: string; revision?: string; facts?: StackFacts }>(
+      `/llm-stack/model-facts?repo_id=${encodeURIComponent(repoId)}&revision=${encodeURIComponent(revision)}`),
+  stackKit: (buildId: string) => request<StackKit>(`/builds/${buildId}/stack`),
+  stackPrepare: (buildId: string) => request<StackKit>(`/builds/${buildId}/stack/prepare`, { method: "POST" }),
   opencodeCatalog: () => request<OpencodeCatalog>("/opencode/catalog"),
   opencodeResolve: (opencode: OpencodeRequest) =>
     request<OpencodeResolve>("/opencode/resolve", { method: "POST", body: JSON.stringify({ opencode }) }),
@@ -1087,4 +1097,165 @@ export function formatWhen(value?: string | null): string {
   if (diff < 3600) return `${Math.floor(diff / 60)} min ago`;
   if (diff < 86400) return `${Math.floor(diff / 3600)} h ago`;
   return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+}
+
+/* ------------------------------------------------- LLM Inference Stack */
+
+export type StackRole = "general" | "coding" | "reasoning" | "math" | "fast";
+
+export interface StackFacts {
+  weights_gb?: number | null;
+  layers?: number | null;
+  kv_heads?: number | null;
+  head_dim?: number | null;
+  context?: number | null;
+  licence?: string | null;
+  dtype?: string | null;
+  quant?: string | null;
+  params?: string | null;
+}
+
+export interface StackModelRequest {
+  alias: string;
+  roles: StackRole[];
+  source: "catalog" | "hf" | "local";
+  catalog_key?: string | null;
+  repo_id?: string | null;
+  revision?: string | null;
+  local_path?: string | null;
+  facts?: StackFacts;
+  autostart: boolean;
+  gpus: number[];
+  gpu_memory_gib: number;
+  dtype?: string;
+  quantization?: string | null;
+  kv_cache_dtype?: string;
+  max_model_len?: number;
+  max_num_seqs?: number;
+  max_num_batched_tokens?: number | null;
+  tensor_parallel_size?: number;
+  publish_port?: number | null;
+  tool_parser?: string | null;
+  reasoning_parser?: string | null;
+  trust_remote_code?: boolean;
+}
+
+export interface StackRoute {
+  name: string;
+  role: StackRole;
+  priority: number;
+  description?: string;
+  enabled?: boolean;
+  domains?: string[];
+  keywords?: string[];
+  examples?: string[];
+  example_threshold?: number;
+  complexity?: { hard: string[]; easy: string[]; threshold?: number } | null;
+  max_input_tokens?: number | null;
+  fallback_roles?: StackRole[];
+  use_reasoning?: boolean;
+}
+
+export interface StackPolicy {
+  version?: number;
+  auto_model?: string;
+  default_role?: StackRole;
+  fallback_roles?: StackRole[];
+  no_model_message?: string;
+  routes: StackRoute[];
+}
+
+export interface StackRequest {
+  profile: string;
+  runtime: "podman" | "docker";
+  name: string;
+  gpu_count: number;
+  gpu_memory_gib: number;
+  models: StackModelRequest[];
+  policy: StackPolicy;
+  components: string[];
+  admin_ports: boolean;
+  webui_port: number;
+}
+
+export interface StackImage {
+  label: string; version: string; required: boolean; image: string; tag: string; digest: string;
+  compressed_gb: number; licence: string; purpose: string;
+}
+
+export interface StackCatalogModel extends StackFacts {
+  repo_id: string; role: StackRole; note: string; reasoning_parser: string | null; tool_parser: string | null;
+  local?: { id: string; status: string } | null;
+}
+
+export interface StackCatalog {
+  profile: { id: string; name: string; version: number; description: string };
+  profiles: Record<string, { label: string; gpu: string; gpu_count: number; memory_gib: number; description: string }>;
+  roles: Record<StackRole, { label: string; purpose: string }>;
+  models: Record<string, StackCatalogModel>;
+  images: Record<string, StackImage>;
+  router_models: Record<string, { repo_id: string; revision: string; size_gb: number; purpose: string }>;
+  components: Record<string, string>;
+  default_components: string[];
+  runtimes: Record<string, string>;
+  domains: string[];
+  dtypes: string[];
+  quantizations: string[];
+  tool_parsers: string[];
+  reasoning_parsers: string[];
+  defaults: Record<string, StackRequest>;
+  llm_catalog: { key: string; repo_id: string; params: string; precision: string; size_gb: number; license: string }[];
+  aiml: { template: string; version: string };
+  verified: string;
+}
+
+export interface StackEstimate {
+  weights_gib: number | null; overhead_gib: number; budget_gib: number; fraction: number; kv_gib: number | null;
+  kv_per_token_kib: number | null; sequence_gib: number | null; full_sequences: number | null;
+  kv_tokens: number | null; status: "ok" | "no_room" | "too_small" | "unknown";
+}
+
+export interface StackRecipeModel extends StackModelRequest {
+  facts: StackFacts & { note?: string };
+  facts_origin: string;
+  estimate: StackEstimate;
+  fraction: number;
+  service: string;
+}
+
+export interface StackRecipe {
+  profile: string; profile_label: string; runtime: string; runtime_label: string; name: string;
+  gpu_count: number; gpu_memory_gib: number; models: StackRecipeModel[]; autostart: string[];
+  plan: { per_gpu: { index: number; memory_gib: number; autostart_gib: number; autostart_fraction: number;
+                     configured: string[]; autostart: string[]; free_gib: number }[];
+          configured: number; autostart: number; summary: string };
+  routes: { route: string; role: StackRole; priority: number; enabled: boolean; models: string[] }[];
+  components: string[]; images: (StackImage & { id: string })[];
+  download_gb: { models: number; router_models: number; images: number };
+  warnings: string[]; errors: string[]; verified: string;
+}
+
+export interface StackResolve {
+  ok: boolean;
+  error?: string;
+  errors?: string[];
+  recipe?: StackRecipe;
+  router_config?: string;
+  names?: { name: string; repository: string; tag: string };
+}
+
+export interface StackKit {
+  build_id: string;
+  image: string;
+  image_split: string;
+  image_split_progress?: { done: number; total: number } | null;
+  images: { id: string; label: string; reference: string; state: string; step?: string | null; error?: string | null;
+            archive: string; compressed_gb: number; size?: number | null }[];
+  models: { alias: string; repo_id: string; kind: "llm" | "router"; status: string; name?: string | null;
+            progress?: number | null; bytes?: number | null }[];
+  files: DownloadFile[];
+  ready: boolean;
+  build_ready: boolean;
+  total_bytes: number;
+  next_step: string;
 }

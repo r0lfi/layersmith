@@ -124,6 +124,14 @@ class CliBackend:
         on_log(f"Base resolved: {reference} -> {digest}")
         return digest
 
+    def tag(self, source: str, target: str) -> None:
+        """Give a pulled image a second name (optional operation, used for the LLM stack's images).
+
+        An archive saved from a digest reference has no name to load under on
+        the other side; one saved under a tag does.
+        """
+        self._run(["tag", self._by_digest(source), target])
+
     def build(self, context_dir, image_ref: str, architecture: str, on_log: LogSink) -> ImageInfo:
         context = Path(context_dir)
         if not (context / "Containerfile").is_file():

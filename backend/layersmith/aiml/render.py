@@ -33,7 +33,13 @@ OFFLINE_ENV = {"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_DATASETS_
 
 
 def labels(recipe: dict) -> dict:
+    stack = {}
+    if recipe.get("stack"):
+        from layersmith.llmstack import render as stack_render
+
+        stack = stack_render.image_labels(recipe["stack"])
     return {
+        **stack,
         "io.layersmith.aiml.template": recipe["template"],
         "io.layersmith.aiml.template-version": str(recipe["template_version"]),
         "io.layersmith.aiml.mode": recipe["mode"],
@@ -72,6 +78,10 @@ def install_lines(recipe: dict, image_ref: str | None) -> list[str]:
         # Last and tiny, so the check and its reports can name the image they ran in.
         env["LAYERSMITH_IMAGE"] = image_ref
     lines += ["", "ENV " + " \\\n    ".join(f'{key}="{value}"' for key, value in env.items())]
+    if recipe.get("stack"):
+        from layersmith.llmstack import render as stack_render
+
+        lines += stack_render.image_lines(recipe["stack"])
     return lines
 
 
@@ -89,7 +99,12 @@ def write_context(context: Path, recipe: dict) -> list[str]:
     shutil.copy2(CHECK_SCRIPT, root / "layersmith-aiml-check")
     shutil.copy2(PIP_SCRIPT, root / "layersmith-aiml-pip")
     (root / "requirements.txt").write_text("".join(f"{r}\n" for r in recipe["install"]), encoding="utf-8")
-    return sorted(str(p.relative_to(context)) for p in root.iterdir())
+    written = sorted(str(p.relative_to(context)) for p in root.iterdir())
+    if recipe.get("stack"):
+        from layersmith.llmstack import render as stack_render
+
+        written += stack_render.write_image_context(context)
+    return written
 
 
 def check_env(recipe: dict, image_ref: str) -> dict:

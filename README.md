@@ -118,6 +118,14 @@ and shows you the Containerfile it produced before anything is built.
   export carries a CycloneDX SBOM and package list, and the build page
   generates Slurm batch scripts that give Podman exactly the GPUs Slurm
   allocated. See [docs/ai-ml.md](docs/ai-ml.md).
+- **LLM Inference Stack** — Open WebUI, vLLM Semantic Router v0.4 and one vLLM
+  container per model, built on the verified vLLM image: choose models and
+  roles (general, coding, reasoning, maths, fast), press Build, carry the kit
+  (images, models, router models, `setup.sh`, all in parts under 1 GB) to an
+  air-gapped GPU server and chat with `vllm-sr/auto`, which picks the model per
+  request (domain classifier, multilingual example similarity, complexity).
+  Only ready models are routed to; a GPU memory plan is checked before the
+  build; Docker Compose or Podman Quadlet. See [docs/llm-stack.md](docs/llm-stack.md).
 - **OpenShift Admin Toolkit** — a rootless AlmaLinux 10 admin image for
   Podman and Distrobox: oc and kubectl from Red Hat's signed client release
   (4.22 by default), oc-mirror, opm, operator-sdk, Helm, kustomize, k9s, stern,

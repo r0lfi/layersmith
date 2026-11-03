@@ -1,0 +1,91 @@
+#!/usr/bin/env python3
+"""llmstack-modeltest: check that an OpenAI-compatible endpoint lists a model and answers.
+
+    llmstack-modeltest                                 this container's vLLM (127.0.0.1:8000)
+    llmstack-modeltest --base http://vllm-coding:8000 --model coding
+    llmstack-modeltest --base http://envoy:8899 --model vllm-sr/auto
+
+Two checks, each printed as PASS or FAIL:
+  1. GET  /v1/models            the model is listed
+  2. POST /v1/chat/completions  a short, deterministic answer comes back,
+                                with token counts and the time it took
+Exit status 0 when both pass. Nothing of the conversation is stored.
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+def call(url: str, payload: dict | None = None, timeout: float = 120) -> tuple[int, dict, dict]:
+    data = json.dumps(payload).encode() if payload is not None else None
+    request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json",
+                                                              "Authorization": "Bearer llmstack-internal"})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            return response.status, dict(response.headers), json.load(response)
+    except urllib.error.HTTPError as exc:
+        try:
+            body = json.load(exc)
+        except ValueError:
+            body = {}
+        return exc.code, dict(exc.headers or {}), body
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--base", default="http://127.0.0.1:8000")
+    parser.add_argument("--model", default=os.environ.get("LLMSTACK_SERVED_MODEL_NAME", ""))
+    parser.add_argument("--prompt", default="Reply with the single word OK.")
+    parser.add_argument("--json", action="store_true", help="one JSON line instead of text")
+    args = parser.parse_args()
+    base = args.base.rstrip("/")
+    result = {"base": base, "model": args.model, "checks": []}
+
+    try:
+        code, _, body = call(f"{base}/v1/models", timeout=10)
+        listed = [m.get("id") for m in body.get("data", [])]
+        ok = code == 200 and (not args.model or args.model in listed)
+        result["checks"].append({"name": "/v1/models", "status": "PASS" if ok else "FAIL",
+                                 "detail": f"HTTP {code}; listed: {', '.join(map(str, listed)) or 'none'}"})
+        if not args.model and listed:
+            args.model = result["model"] = listed[0]
+    except Exception as exc:
+        result["checks"].append({"name": "/v1/models", "status": "FAIL", "detail": str(exc)})
+
+    started = time.monotonic()
+    try:
+        code, headers, body = call(f"{base}/v1/chat/completions", {
+            "model": args.model, "messages": [{"role": "user", "content": args.prompt}],
+            "max_tokens": 32, "temperature": 0})
+        took = time.monotonic() - started
+        text = ((body.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        usage = body.get("usage") or {}
+        ok = code == 200 and bool(text.strip())
+        served = body.get("model")
+        selected = headers.get("x-vsr-selected-model") or headers.get("X-Vsr-Selected-Model")
+        detail = (f"HTTP {code} in {took:.2f}s; answered by {served}"
+                  + (f" (router chose {selected})" if selected else "")
+                  + f"; tokens in/out {usage.get('prompt_tokens')}/{usage.get('completion_tokens')}; "
+                  + f"reply: {text.strip()[:80]!r}" if ok else f"HTTP {code}: {json.dumps(body)[:300]}")
+        result["checks"].append({"name": "/v1/chat/completions", "status": "PASS" if ok else "FAIL",
+                                 "detail": detail, "served_by": served, "router_selected": selected})
+    except Exception as exc:
+        result["checks"].append({"name": "/v1/chat/completions", "status": "FAIL", "detail": str(exc)})
+
+    passed = all(c["status"] == "PASS" for c in result["checks"])
+    result["status"] = "PASS" if passed else "FAIL"
+    if args.json:
+        print(json.dumps(result))
+    else:
+        for check in result["checks"]:
+            print(f"{check['status']}  {check['name']:22} {check['detail']}")
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
