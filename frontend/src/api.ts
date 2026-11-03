@@ -78,6 +78,8 @@ export interface SplitStatus {
   error?: string | null;
   files: SplitFile[];
   script: string;
+  /** "openshift-admin" or "opencode" when assemble-image.sh --install can set up the host. */
+  host_install?: string | null;
   created_at?: string;
 }
 

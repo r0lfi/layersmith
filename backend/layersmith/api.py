@@ -374,6 +374,7 @@ def _opencode_detail(build: Build, backend: str = "podman") -> dict | None:
             {"name": f"{archive}.sha256", "kind": "checksum", "url": f"{base}/download/export.sha256"},
             {"name": opencode_docs.INSTALLER, "kind": "script", "url": f"{base}/opencode/files/{opencode_docs.INSTALLER}"},
             {"name": "README.md", "kind": "script", "url": f"{base}/opencode/files/README.md"},
+            {"name": "opencode.json", "kind": "script", "url": f"{base}/opencode/files/opencode.json"},
         ]
     return {
         "recipe": recipe,

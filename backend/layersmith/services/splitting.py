@@ -196,7 +196,8 @@ class SplitService:
         result = {"part_size": size, "archive_size": total, "planned_parts": len(plan(total, size)),
                   "available": available, "state": "none", "progress": None, "error": None,
                   "archive": Path(build.export_path).name if build.export_path else None,
-                  "archive_sha256": build.export_sha256, "files": [], "script": SCRIPT_NAME}
+                  "archive_sha256": build.export_sha256, "files": [], "script": SCRIPT_NAME,
+                  "host_install": None}
         with self._lock:
             job = dict(self._jobs.get(build.id) or {})
         manifest = current_manifest(build) if available else None
@@ -205,7 +206,8 @@ class SplitService:
         elif manifest:
             result.update(state="ready", part_size=manifest["part_size"],
                           planned_parts=len(manifest["parts"]), files=downloads(manifest),
-                          created_at=manifest.get("created_at"))
+                          created_at=manifest.get("created_at"),
+                          host_install=manifest.get("host_install"))
         elif job.get("state") == "failed":
             result.update(state="failed", error=job["error"])
         return result

@@ -317,7 +317,7 @@ def test_build_runs_both_checks_and_offers_the_host_kit(oc_client):
     assert [t["status"] for t in oc["tests"]] == ["passed", "passed"]
     assert oc["tools_installed"][0]["binary"] == "opencode"
     assert {f["name"] for f in oc["downloads"]} == {"opencode-1.0.0.tar", "opencode-1.0.0.tar.sha256",
-                                                    "install-host.sh", "README.md"}
+                                                    "install-host.sh", "README.md", "opencode.json"}
     assert "@ai-sdk/openai-compatible" in oc["site_config"]
     assert detail["manifest"]["opencode"]["opencode"] == catalog.DEFAULT_OPENCODE
     assert detail["manifest"]["opencode"]["checks"] == {"image": "passed", "user": "passed"}

@@ -34,7 +34,11 @@ button afterwards.
 An OpenShift Admin Toolkit or opencode Shared Terminal archive also brings
 its `install-host.sh` and `README.md` (and `openshift-admin.ini` or
 `opencode.json`), so **Download all** gives everything the receiving host needs;
-`assemble-image.sh --install` uses the installer built into it.
+`assemble-image.sh --install` uses the installer built into it. The install
+section further down the page has its own **Download all** with the same
+scripts and the whole TAR as one file: use that one when a file of that size
+gets through, and the split archive only when it does not. An image under
+900 MB is a single part, which is the TAR itself under another name.
 
 ## On the receiving host
 

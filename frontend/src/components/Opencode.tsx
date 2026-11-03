@@ -1,4 +1,4 @@
-import { api, Build, formatBytes } from "../api";
+import { api, Build, formatBytes, formatDecimalBytes } from "../api";
 import { Banner, Card } from "./ui";
 import { CodeBlock } from "./Training";
 import { DownloadAllButton } from "./DownloadAll";
@@ -67,6 +67,11 @@ export function OpencodePanel({ build }: { build: Build }) {
           {ready && detail.downloads.length > 0 && (
             <div style={{ marginBottom: "0.8rem" }}>
               <DownloadAllButton files={detail.downloads} nextStep={c.install} host="air-gapped host" />
+              <p className="faint" style={{ margin: "0.4rem 0 0" }}>
+                The whole image as one TAR file ({formatDecimalBytes(build.export_size)}) with the installer and README. If
+                files of 1 GB or more are stopped on the way, use the split archive above instead: the same scripts, with the
+                image in parts.
+              </p>
             </div>
           )}
           <CodeBlock code={`${c.verify}\n${c.install}`} />

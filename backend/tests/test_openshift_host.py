@@ -321,6 +321,7 @@ def test_split_download_all_brings_the_installer_readme_and_manifest(os_client):
     _small_export(os_client, build_id)
     status = split(os_client, build_id)
     names = [f["name"] for f in status["files"]]
+    assert status["host_install"] == "openshift-admin"
     assert {"install-host.sh", "README.md", "openshift-admin.ini", "assemble-image.sh"} <= set(names)
     kit = os_client.get(f"/api/builds/{build_id}/split/install-host.sh")
     assert kit.status_code == 200 and "openshift-admin-container" in kit.text
