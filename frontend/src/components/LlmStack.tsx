@@ -91,7 +91,7 @@ sudo bash setup.sh            # checks, loads images, installs models, installs 
 llmstack status               # ready models and where each route goes
 llmstack route "Skriv et Python-skript som teller ord"   # which model would answer, and why
 llmstack test                 # /v1/models + /v1/chat/completions per model and through the router
-# Open WebUI: http://<server>:3000 - the first account is the admin; choose vllm-sr/auto`}</pre>
+# Open WebUI: http://<server>:3000 - admin login in secrets/webui.env; vllm-sr/auto is preselected`}</pre>
           </>
         )}
       </Card>

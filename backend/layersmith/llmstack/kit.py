@@ -383,7 +383,8 @@ if [ ! -f .env ]; then
 fi
 ( umask 077; mkdir -p secrets
   random() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
-  [ -f secrets/webui.env ] || printf 'WEBUI_SECRET_KEY=%s\n' "$(random)" > secrets/webui.env
+  [ -f secrets/webui.env ] || printf 'WEBUI_SECRET_KEY=%s\nWEBUI_ADMIN_EMAIL=admin@llmstack.local\nWEBUI_ADMIN_PASSWORD=%s\n' \
+    "$(random)" "$(random | cut -c1-20)" > secrets/webui.env
   [ -f secrets/grafana.env ] || printf 'GF_SECURITY_ADMIN_PASSWORD=%s\n' "$(random | cut -c1-24)" > secrets/grafana.env
   [ -f secrets/router.env ] || printf 'VSR_MGMT_TOKEN=%s\n' "$(random)" > secrets/router.env )
 chmod 0755 bin/llmstack
@@ -400,6 +401,6 @@ else
   echo; echo "Prepared. Start with: $dir/bin/llmstack up"
 fi
 echo
-echo "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  - the first account you create is the admin."
+echo "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  - admin login in $dir/secrets/webui.env (change the password after the first login)."
 echo "Grafana password (if installed): $dir/secrets/grafana.env"
 """

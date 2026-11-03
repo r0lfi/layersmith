@@ -214,7 +214,7 @@ cmd_up() {
     drain_remove "$alias"
     start_service "${M_SERVICE[$alias]}" wait || echo "WARNING: $alias did not start; see: llmstack logs ${M_SERVICE[$alias]}" >&2
   done
-  info "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  (the first account becomes admin)"
+  info "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  (admin login: secrets/webui.env)"
   sleep 2; cmd_status
 }
 

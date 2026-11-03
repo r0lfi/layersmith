@@ -34,7 +34,7 @@ def test_open_webui_offers_auto_and_every_model_and_chats_through_the_router(sta
 
         signup = stack.http("open-webui", "http://127.0.0.1:8080/api/v1/auths/signup",
                             {"name": "Admin", "email": "admin@example.com", "password": "Test-passw0rd!"})
-        assert signup[0] == 200 and signup[1]["role"] == "admin", signup     # the first account is the admin
+        assert signup[0] == 200, signup
         token = signup[1]["token"]
 
         def api(path, payload=None):

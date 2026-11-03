@@ -427,8 +427,10 @@ def webui_env(recipe: dict) -> dict:
         "ANONYMIZED_TELEMETRY": "false",
         "SCARF_NO_ANALYTICS": "true",
         "DO_NOT_TRACK": "true",
-        # The first account becomes admin; later sign-ups wait for approval.
-        "ENABLE_SIGNUP": "true",
+        # No "first visitor becomes admin" window: setup.sh generates the admin account (WEBUI_ADMIN_EMAIL /
+        # WEBUI_ADMIN_PASSWORD in secrets/webui.env, created at first start). Sign-ups stay off until the admin
+        # enables them; then they wait for approval.
+        "ENABLE_SIGNUP": "false",
         "DEFAULT_USER_ROLE": "pending",
         "WEBUI_NAME": "LLM Inference Stack",
     }

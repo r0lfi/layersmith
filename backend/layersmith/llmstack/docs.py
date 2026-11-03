@@ -94,8 +94,9 @@ llmstack model switch general coding   # small GPU: stop one model, start anothe
 llmstack down / llmstack up
 ```
 
-First login: open `http://<server>:{recipe['webui_port']}`, create an account: the first one is the admin.
-Later sign-ups wait for the admin's approval (Admin Panel → Users). Optional: Admin Panel → Settings →
+First login: open `http://<server>:{recipe['webui_port']}` and sign in with the admin account setup.sh generated
+(`secrets/webui.env`); change its password. Sign-ups are off until the admin enables them (new users then
+wait for approval). Optional: Admin Panel → Settings →
 Models → `{recipe['policy']['auto_model']}` → name it "Auto – Intelligent Model Selection".
 
 Podman: the units in `quadlet/` are installed by `llmstack install` and start after a reboot (rootless:
