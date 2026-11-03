@@ -60,6 +60,27 @@ def _truthy(value: str | None, default: bool = False) -> bool:
     return default if value is None else value.strip().lower() in ("1", "true", "yes", "on")
 
 
+
+def _strict() -> bool:
+    """Strict Air-Gap Mode: the scanner never downloads its database and never touches the network."""
+    from layersmith.airgap import policy as airgap_policy
+
+    return airgap_policy.current().strict
+
+#: Strict Air-Gap Mode: what this scanner does offline (shown with LayerSmith's other components).
+AIRGAP_COMPONENT = {
+    "label": "Trivy (LayerSmith's scanner)", "version": "0.74.0", "offline": "partial",
+    "source": "pkg/flag/db_flags.go, global_flags.go, scan_flags.go at v0.74.0",
+    "flags": ["--skip-db-update", "--skip-java-db-update", "--offline-scan", "--skip-version-check",
+              "--disable-telemetry", "--network none (container)"],
+    "env": {}, "disabled": ["vulnerability DB download", "Java DB download", "version check", "telemetry",
+                            "online lookups during the scan"],
+    "remaining": ["The vulnerability database must be carried into the scanner's cache volume; a stale database "
+                  "gives stale results."],
+    "notes": [],
+}
+
+
 class TrivyScanner:
     """Scans an exported image archive with Trivy."""
 
@@ -127,8 +148,9 @@ class TrivyScanner:
                "--security-opt", "no-new-privileges",
                "--cap-drop", "ALL",
                "-v", f"{self.cache_volume}:{CACHE_PATH}"]
-        if self.network:
-            run += ["--network", self.network]
+        network = self.network or ("none" if _strict() else "")
+        if network:
+            run += ["--network", network]
         if archive is not None:
             run += ["-v", self._archive_mount(archive)]
         return [*run, self.image, *trivy_args]
@@ -264,8 +286,11 @@ class TrivyScanner:
         args = ["image", "--input", self._input_path(archive),
                 "--scanners", ",".join(requested), "--format", "json", "--quiet",
                 "--timeout", f"{self.timeout}s"]
-        if self.offline:
+        if self.offline or _strict():
             args += ["--skip-db-update", "--skip-java-db-update", "--offline-scan"]
+        if _strict():
+            # Trivy 0.74: no version check against its servers, no telemetry (pkg/flag/global_flags.go).
+            args += ["--skip-version-check", "--disable-telemetry"]
         report = self._json(args, archive, on_log)
         # Findings first, then redact: _mask must measure the secret Trivy
         # found, not the placeholder that replaces it.
@@ -285,8 +310,10 @@ class TrivyScanner:
             raise ScannerError(f"There is no archive to describe at {archive}")
         args = ["image", "--input", self._input_path(archive),
                 "--format", "cyclonedx", "--quiet", "--timeout", f"{self.timeout}s"]
-        if self.offline:
+        if self.offline or _strict():
             args += ["--skip-db-update", "--offline-scan"]
+        if _strict():
+            args += ["--skip-version-check", "--disable-telemetry"]
         document = self._json(args, archive, on_log)
         return SbomResult(format="cyclonedx", document=document,
                           component_count=len(document.get("components") or []),

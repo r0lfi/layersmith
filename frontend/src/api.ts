@@ -46,6 +46,7 @@ export interface Build {
   gpu_benchmark?: GpuBenchmarkDetail | null;
   aiml_template?: string | null;
   aiml?: AimlDetail | null;
+  airgap_validation?: AirgapReport | null;
   openshift_ocp?: string | null;
   openshift?: OpenShiftDetail | null;
   opencode_version?: string | null;
@@ -916,6 +917,92 @@ export interface OpenShiftDetail {
   downloads: DownloadFile[];
 }
 
+
+// ---------------------------------------------------------------- air gap
+
+export interface AirgapPolicy {
+  strict: boolean;
+  allow_internal: boolean;
+  internal_cidrs: string[];
+  client_cidrs: string[];
+  dns_servers: string[];
+  ntp_servers: string[];
+  registry: string;
+  registry_layout: "host-path" | "path";
+  repositories: Record<string, string>;
+  api_endpoints: string[];
+  internal_domains: string[];
+  publish_address: string;
+  published_ports: number[];
+  host_egress: "containers" | "host";
+  internal_ca: string;
+  validation: boolean;
+  observe_seconds: number;
+  pinned: string[];
+}
+
+export interface AirgapComponent {
+  id: string;
+  label: string;
+  version: string;
+  offline: "full" | "partial" | "none" | "n/a";
+  source: string;
+  env: Record<string, string>;
+  flags: string[];
+  config: Record<string, unknown>;
+  disabled: string[];
+  remaining: string[];
+  notes: string[];
+}
+
+export interface AirgapView {
+  policy: AirgapPolicy;
+  environment: Record<string, string[]>;
+  known_repositories: Record<string, { kind: string; upstreams: string[] }>;
+  errors: string[];
+  warnings: string[];
+  allowed: { what: string; target: string; detail: string }[];
+  components: AirgapComponent[];
+  not_fully_offline: { id: string; label: string; offline: string; remaining: string[] }[];
+  enforcement: { what: string; detail: string }[];
+}
+
+export type AirgapStatus = "pass" | "fail" | "warn" | "skipped" | "not_applicable";
+
+export interface AirgapTest {
+  id: string;
+  group: string;
+  title: string;
+  status: AirgapStatus;
+  detail: string;
+}
+
+export type AirgapVerdict = "PASS" | "PASS_WITH_WARNINGS" | "FAIL" | "INCOMPLETE" | "NOT_STRICT";
+
+export interface AirgapReport {
+  stack: string;
+  host: string;
+  runtime: string;
+  host_egress: string;
+  started: string;
+  finished: string;
+  observe_seconds: number;
+  tests: AirgapTest[];
+  attempts: { kind: string; source: string; destination: string; proto: string; count: number; blocked: boolean }[];
+  dns_queries: { source: string; name: string; category: string; count: number }[];
+  leaks: { source: string; destination: string; count: number }[];
+  not_fully_offline: { id: string; label: string; offline: string }[];
+  summary: Record<AirgapStatus, number>;
+  claimed_verdict: string;
+  verdict: AirgapVerdict;
+  uploaded_at?: string;
+}
+
+export interface AirgapSelfcheck {
+  tests: AirgapTest[];
+  verdict: AirgapVerdict;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`/api${path}`, {
     ...init,
@@ -940,6 +1027,13 @@ export const api = {
   settings: () => request<Settings>("/settings"),
   updateStorage: (paths: Record<string, string>) =>
     request<{ paths: Settings["paths"] }>("/settings/storage", { method: "PUT", body: JSON.stringify({ paths }) }),
+  airgapSettings: () => request<AirgapView>("/airgap"),
+  updateAirgap: (settings: Record<string, unknown>) =>
+    request<AirgapView>("/airgap", { method: "PUT", body: JSON.stringify({ settings }) }),
+  airgapSelfcheck: () => request<AirgapSelfcheck>("/airgap/selfcheck", { method: "POST" }),
+  airgapReportUpload: (buildId: string, report: unknown) =>
+    request<AirgapReport>(`/builds/${buildId}/airgap-report`, { method: "POST", body: JSON.stringify(report) }),
+  airgapReportDelete: (buildId: string) => request<{ deleted: boolean }>(`/builds/${buildId}/airgap-report`, { method: "DELETE" }),
   stats: () => request<Stats>("/stats"),
 
   projects: () => request<Project[]>("/projects"),

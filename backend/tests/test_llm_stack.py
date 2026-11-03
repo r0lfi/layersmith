@@ -311,7 +311,9 @@ def test_compose_publishes_only_open_webui_and_keeps_apis_internal():
     compose = yaml.safe_load(files["compose.yaml"][0])
     published = {name for name, svc in compose["services"].items() if svc.get("ports")}
     assert published == {"open-webui"}
-    assert compose["networks"]["internal"] == {"internal": True}
+    assert compose["networks"]["internal"]["internal"] is True
+    # Named bridges, so the host firewall can tell the stack's traffic apart.
+    assert compose["networks"]["internal"]["driver_opts"]["com.docker.network.bridge.name"].startswith("lsag")
     for name, svc in compose["services"].items():
         assert "privileged" not in svc and "network_mode" not in svc, name
         assert not any("docker.sock" in v or "podman.sock" in v for v in svc.get("volumes", [])), name

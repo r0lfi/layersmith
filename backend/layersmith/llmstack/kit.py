@@ -233,6 +233,7 @@ SETUP_TEMPLATE = r"""#!/usr/bin/env bash
 #   sudo bash setup.sh --dir /srv/llmstack --models-dir /data/models
 #   bash setup.sh --dir ~/llmstack           rootless Podman (as your own user)
 #   bash setup.sh --no-start                 prepare only; start later with llmstack up
+#   sudo bash setup.sh --firewall            Strict Air-Gap: also load firewall/airgap.nft before starting
 #
 # In order, skipping what is already done (safe to run again, also for an update):
 #   1. checks the host: container runtime, NVIDIA driver and CDI, free space
@@ -241,7 +242,8 @@ SETUP_TEMPLATE = r"""#!/usr/bin/env bash
 #   3. installs every model from its parts (sha256 per part and per file)
 #   4. unpacks the stack's files, keeps an existing .env, secrets and edited routing policy,
 #      generates the secrets on first install
-#   5. llmstack install (Quadlet units or Docker Compose) and llmstack up
+#   5. llmstack install (Quadlet units or Docker Compose), with --firewall the Strict Air-Gap firewall,
+#      and llmstack up. Afterwards: llmstack airgap-validate
 #
 # Nothing is downloaded: no network is needed or used.
 # Exit codes: 0 ok, 1 usage or host problem, 2 a part is missing or corrupt, 3 load or install failed.
@@ -266,7 +268,7 @@ METADATA=(
 )
 
 if [ "$(id -u)" = 0 ]; then dir=/opt/llmstack; else dir=$HOME/llmstack; fi
-models_dir="" start=1 remove_parts=0
+models_dir="" start=1 remove_parts=0 firewall=0
 kit=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -274,6 +276,7 @@ while [ $# -gt 0 ]; do
     --models-dir) models_dir=$2; shift ;;
     --runtime) RUNTIME=$2; shift ;;
     --no-start) start=0 ;;
+    --firewall) firewall=1 ;;
     --remove-parts) remove_parts=1 ;;
     -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)" >&2; exit 1 ;;
@@ -388,12 +391,20 @@ fi
   [ -f secrets/grafana.env ] || printf 'GF_SECURITY_ADMIN_PASSWORD=%s\n' "$(random | cut -c1-24)" > secrets/grafana.env
   [ -f secrets/router.env ] || printf 'VSR_MGMT_TOKEN=%s\n' "$(random)" > secrets/router.env )
 chmod 0755 bin/llmstack
+[ -f bin/airgap-validate ] && chmod 0755 bin/airgap-validate
 ln -sf "$dir/bin/llmstack" /usr/local/bin/llmstack 2>/dev/null || true
 
 # ------------------------------------------------------------------ 5. start
 step "Installing the stack ($RUNTIME)"
 bin/llmstack install || fail "llmstack install failed" 3
 bin/llmstack verify || fail "something is missing; see above" 3
+if [ "$firewall" = 1 ]; then
+  step "Strict Air-Gap firewall"
+  [ -f firewall/airgap.nft ] || fail "this kit has no firewall/airgap.nft (Strict Air-Gap Mode was off in LayerSmith)" 1
+  bin/llmstack firewall apply || fail "loading the firewall failed; nothing was started" 3
+elif [ -f firewall/airgap.nft ]; then
+  echo "NOTE: Strict Air-Gap firewall not loaded: sudo llmstack firewall apply (or setup.sh --firewall)."
+fi
 if [ "$start" = 1 ]; then
   step "Starting"
   bin/llmstack up
@@ -403,4 +414,5 @@ fi
 echo
 echo "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  - admin login in $dir/secrets/webui.env (change the password after the first login)."
 echo "Grafana password (if installed): $dir/secrets/grafana.env"
+[ -f bin/airgap-validate ] && echo "Air-Gap Validation: sudo llmstack airgap-validate   (report in $dir/airgap/reports/)"
 """

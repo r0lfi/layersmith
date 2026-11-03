@@ -25,6 +25,13 @@
 #   llmstack logs SERVICE         router, envoy, sync, open-webui, vllm-ALIAS, prometheus, grafana
 #   llmstack uninstall            Podman: remove the units (volumes, models and this directory stay)
 #
+#   llmstack firewall apply       Strict Air-Gap: load firewall/airgap.nft (root): internal allowed, internet denied
+#   llmstack firewall status      is it loaded, and the blocked-traffic counters
+#   llmstack firewall show        the ruleset as it would be loaded on this host
+#   llmstack firewall remove      unload it
+#   llmstack airgap-validate [OPTIONS]   Air-Gap Validation report (bin/airgap-validate --help)
+#   llmstack mirror-images REGISTRY      push the stack's loaded images to an internal registry
+#
 # Nothing here downloads anything: images and models must already be on this host (setup.sh).
 
 set -u -o pipefail
@@ -382,6 +389,62 @@ cmd_apply() {
   in_sync llmstack-sync --once && info "Applied; the router reloads it by itself (llmstack test-routing to see the effect)"
 }
 
+# ------------------------------------------------------------- air gap
+
+FW_FILE=firewall/airgap.nft
+fw_table() { sed -n 's/^table inet \([a-z0-9_]*\) {$/\1/p' "$FW_FILE" | head -1; }
+fw_render() {
+  [ -f "$FW_FILE" ] || die "$FW_FILE is missing: build the stack with Strict Air-Gap Mode on in LayerSmith (see firewall/README)"
+  # Rootless Podman runs the containers' traffic as the stack's user; rootful stacks have no such line.
+  local owner; owner=$(stat -c %u "$STACK_DIR")
+  if [ "$RT" = podman ] && [ "$owner" != 0 ]; then
+    sed "s/@ROOTLESS_UIDS@/$owner/" "$FW_FILE"
+  else
+    sed '/@ROOTLESS_UIDS@/d' "$FW_FILE"
+  fi
+}
+cmd_firewall() {
+  local sub=${1-status} table
+  command -v nft >/dev/null 2>&1 || die "nft is not installed (nftables)"
+  case "$sub" in
+    show) fw_render ;;
+    apply)
+      [ "$(id -u)" = 0 ] || die "firewall apply needs root"
+      table=$(fw_table)
+      fw_render | nft -c -f - || die "nft rejected the ruleset; nothing was changed"
+      fw_render | nft -f - || die "loading the ruleset failed"
+      info "Loaded table inet $table. Internal networks and container-to-container traffic stay allowed."
+      info "Make it permanent: install -m 0644 <(llmstack firewall show) /etc/nftables/$table.nft and include it"
+      info "from /etc/sysconfig/nftables.conf (or /etc/nftables.conf), then: systemctl enable --now nftables"
+      ;;
+    status)
+      table=$(fw_table)
+      if nft list table inet "$table" >/dev/null 2>&1; then
+        info "table inet $table is loaded"; nft list counters table inet "$table" 2>/dev/null | grep -E 'counter|packets'
+      else
+        echo "table inet $table is NOT loaded (llmstack firewall apply)"; return 1
+      fi ;;
+    remove)
+      [ "$(id -u)" = 0 ] || die "firewall remove needs root"
+      table=$(fw_table); nft delete table inet "$table" && info "Removed table inet $table" ;;
+    *) die "firewall apply|status|show|remove" ;;
+  esac
+}
+
+cmd_mirror() {
+  local registry=${1-}
+  [ -n "$registry" ] || die "mirror-images REGISTRY (e.g. registry.example.internal:5000)"
+  local id ref name path target
+  while IFS=$'\t' read -r id ref _; do
+    [[ -z "$id" || "$id" == \#* ]] && continue
+    name=${ref%%@*}; path=${name#*/}
+    case "${name%%/*}" in *.*|*:*|localhost) target="$registry/${name%%/*}/$path" ;; *) target="$registry/docker.io/$name" ;; esac
+    info "$ref -> $target"
+    $RT tag "$ref" "$target" && $RT push "$target" || die "push of $target failed"
+  done < images.tsv
+  info "Pushed. LayerSmith's 'host-path' registry layout finds them there (Strict Air-Gap Mode)."
+}
+
 cmd_uninstall() {
   [ "$RT" = podman ] || die "Docker: 'docker compose down' in $STACK_DIR removes the containers"
   cmd_down || true
@@ -407,6 +470,9 @@ case "$command" in
   apply) cmd_apply ;;
   logs) [ $# -ge 1 ] || die "logs SERVICE"; $RT logs --tail 200 -f "$(container "$1")" ;;
   uninstall) cmd_uninstall ;;
+  firewall) cmd_firewall "$@" ;;
+  airgap-validate|validate-airgap) exec bash "$STACK_DIR/bin/airgap-validate" "$@" ;;
+  mirror-images) cmd_mirror "$@" ;;
   help|-h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}" ;;
   *) die "unknown command $command (llmstack help)" ;;
 esac

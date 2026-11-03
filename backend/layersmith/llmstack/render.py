@@ -31,6 +31,10 @@ import shlex
 from pathlib import Path
 
 from layersmith import config as ls_config
+from layersmith.airgap import components as ag_components
+from layersmith.airgap import firewall as ag_firewall
+from layersmith.airgap import policy as ag_policy
+from layersmith.airgap import stack as ag_stack
 from layersmith.llmstack import catalog, routerconfig
 
 ASSET_DIR = Path(__file__).with_name("assets")
@@ -42,6 +46,18 @@ IMAGE_PROGRAMS = ("llmstack-serve", "llmstack-sync", "llmstack-modeltest", "llms
 ROUTERCONFIG = Path(__file__).with_name("routerconfig.py")
 P = catalog.PORTS
 DUMP = routerconfig.dump_yaml
+#: Where an internal CA bundle is mounted (Strict Air-Gap Mode with an internal CA file).
+CA_PATH = "/etc/layersmith/internal-ca.pem"
+
+
+def _policy(policy=None):
+    return policy if policy is not None else ag_policy.current()
+
+
+def _ca_env(policy) -> dict:
+    # Python (requests, ssl/aiohttp) and Go (router, Grafana, Prometheus) read these: only the internal CA is
+    # trusted, which is what an air-gapped environment has.
+    return {"SSL_CERT_FILE": CA_PATH, "REQUESTS_CA_BUNDLE": CA_PATH} if policy.internal_ca else {}
 
 
 def image_ref_of(entry: dict) -> str:
@@ -69,6 +85,8 @@ def image_lines(recipe: dict) -> list[str]:
             f"RUN {links} \\\n    && python3 -m py_compile {IMAGE_LIBEXEC}/llmstack_routerconfig.py",
             'ENV VLLM_CACHE_ROOT="/cache/vllm" TRITON_CACHE_DIR="/cache/triton" XDG_CACHE_HOME="/cache/xdg" \\',
             '    HF_HOME="/cache/hf" FLASHINFER_WORKSPACE_BASE="/cache/flashinfer"',
+            "# Offline: no usage statistics, no Hugging Face Hub or ModelScope (airgap.components, vLLM v0.32.0).",
+            "ENV " + " ".join(f'{k}="{v}"' for k, v in ag_components.env("vllm").items()),
             'ENTRYPOINT ["/usr/local/bin/llmstack-serve"]']
 
 
@@ -123,6 +141,8 @@ def model_env_file(model: dict, recipe: dict) -> str:
              f"KV cache {est['kv_gib']} GiB.",
              f"# GPUs: {', '.join(str(g) for g in model['gpus'])}"]
     lines += [f"{key}={value}" for key, value in model_env(model).items()]
+    lines += ["# Offline (also set in the image): vLLM usage statistics off, Hugging Face Hub never contacted."]
+    lines += [f"{key}={value}" for key, value in ag_components.env("vllm").items()]
     return "\n".join(lines) + "\n"
 
 
@@ -180,7 +200,9 @@ def images_tsv(recipe: dict, image: str, image_id: str | None, resolved: dict | 
     return "\n".join(lines) + "\n"
 
 
-def env_example(recipe: dict) -> str:
+def env_example(recipe: dict, policy=None) -> str:
+    policy = _policy(policy)
+    bind = policy.publish_address or "0.0.0.0"
     return "\n".join([
         "# LLM Inference Stack settings. setup.sh copies this to .env and fills in the secrets.",
         f"LLMSTACK_NAME={recipe['name']}",
@@ -190,8 +212,9 @@ def env_example(recipe: dict) -> str:
         "LLMSTACK_MODELS_DIR=/opt/llmstack/models",
         "# Compiled kernels (vLLM, Triton, FlashInfer) are kept here between starts.",
         "LLMSTACK_CACHE_DIR=/opt/llmstack/cache",
-        "# Open WebUI is the only service published by default. Bind address and port on the host:",
-        "WEBUI_BIND=0.0.0.0",
+        "# Open WebUI is the only service published by default. Bind address and port on the host: the",
+        "# server's internal address (Strict Air-Gap Mode: Publish Address), so it is not on every interface.",
+        f"WEBUI_BIND={bind}",
         f"WEBUI_PORT={recipe['webui_port']}",
         "# Admin ports (router API, Prometheus, Grafana) are published only when the stack was built with",
         "# them, and then on this address. Keep 127.0.0.1 and use an SSH tunnel.",
@@ -404,7 +427,7 @@ ROUTER_HEALTH = ["CMD", "python3", "-c",
 WEBUI_HEALTH = ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
 
 
-def webui_env(recipe: dict) -> dict:
+def webui_env(recipe: dict, policy=None) -> dict:
     """Open WebUI v0.12.5 settings (names checked in its open_webui/config.py and env.py).
 
     They seed the configuration at first start; later changes in Admin
@@ -419,14 +442,9 @@ def webui_env(recipe: dict) -> dict:
         "DEFAULT_MODELS": recipe["policy"]["auto_model"],
         # Every model of the stack is local and meant to be used: show them to every user.
         "BYPASS_MODEL_ACCESS_CONTROL": "true",
-        # Air-gapped: no Hugging Face downloads, no update checks, no sharing to the community site.
-        "OFFLINE_MODE": "true",
-        "HF_HUB_OFFLINE": "1",
-        "ENABLE_VERSION_UPDATE_CHECK": "false",
-        "ENABLE_COMMUNITY_SHARING": "false",
-        "ANONYMIZED_TELEMETRY": "false",
-        "SCARF_NO_ANALYTICS": "true",
-        "DO_NOT_TRACK": "true",
+        # Air-gapped: every external feature off, as verified in airgap.components (Open WebUI v0.12.5).
+        **ag_components.env("open-webui", _policy(policy).strict),
+        **_ca_env(_policy(policy)),
         # No "first visitor becomes admin" window: setup.sh generates the admin account (WEBUI_ADMIN_EMAIL /
         # WEBUI_ADMIN_PASSWORD in secrets/webui.env, created at first start). Sign-ups stay off until the admin
         # enables them; then they wait for approval.
@@ -436,9 +454,12 @@ def webui_env(recipe: dict) -> dict:
     }
 
 
-def compose(recipe: dict, image: str) -> dict:
+def compose(recipe: dict, image: str, policy=None) -> dict:
+    policy = _policy(policy)
     name = recipe["name"]
     admin = recipe["admin_ports"]
+    bridges = ag_firewall.stack_interfaces(name)
+    ca = [f"{policy.internal_ca}:{CA_PATH}:ro"] if policy.internal_ca else []
     common = {"restart": "unless-stopped", "pull_policy": "never", "security_opt": ["no-new-privileges:true"],
               "cap_drop": ["ALL"]}
     services: dict[str, dict] = {}
@@ -446,8 +467,9 @@ def compose(recipe: dict, image: str) -> dict:
     services["router"] = {
         **common, "image": images["router"], "container_name": f"{name}-router",
         "command": ["/app/config/config.yaml"], "working_dir": "/app",
-        "environment": {"HF_HUB_OFFLINE": "1"}, "env_file": ["./secrets/router.env"],
-        "volumes": ["./config/router:/app/config:ro", "${LLMSTACK_MODELS_DIR}/router:/app/models:ro"],
+        "environment": {**ag_components.env("semantic-router"), **_ca_env(policy)},
+        "env_file": ["./secrets/router.env"],
+        "volumes": ["./config/router:/app/config:ro", "${LLMSTACK_MODELS_DIR}/router:/app/models:ro", *ca],
         "ulimits": {"nofile": {"soft": 65536, "hard": 65536}},
         "networks": ["internal", "public"] if admin else ["internal"],
         "healthcheck": _healthcheck(ROUTER_HEALTH, "300s"),
@@ -473,8 +495,9 @@ def compose(recipe: dict, image: str) -> dict:
     }
     services["open-webui"] = {
         **common, "image": images["open-webui"], "container_name": f"{name}-open-webui",
-        "environment": webui_env(recipe), "env_file": ["./secrets/webui.env"],
-        "volumes": ["webui-data:/app/backend/data"], "ports": ["${WEBUI_BIND:-0.0.0.0}:${WEBUI_PORT:-3000}:8080"],
+        "environment": webui_env(recipe, policy), "env_file": ["./secrets/webui.env"],
+        "volumes": ["webui-data:/app/backend/data", *ca],
+        "ports": [f"${{WEBUI_BIND:-{policy.publish_address or '0.0.0.0'}}}:${{WEBUI_PORT:-3000}}:8080"],
         "networks": ["internal", "public"], "healthcheck": _healthcheck(WEBUI_HEALTH, "120s"),
         "depends_on": {"envoy": {"condition": "service_started"}},
     }
@@ -514,11 +537,10 @@ def compose(recipe: dict, image: str) -> dict:
         services["grafana"] = {
             **common, "image": images["grafana"], "container_name": f"{name}-grafana",
             "env_file": ["./secrets/grafana.env"],
-            "environment": {"GF_ANALYTICS_REPORTING_ENABLED": "false", "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
-                            "GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES": "false", "GF_NEWS_NEWS_FEED_ENABLED": "false",
-                            "GF_PLUGINS_PREINSTALL_DISABLED": "true"},
+            "environment": {**ag_components.env("grafana"), **_ca_env(policy)},
             "volumes": ["./config/grafana/provisioning:/etc/grafana/provisioning:ro",
-                        "./config/grafana/dashboards:/var/lib/grafana/dashboards:ro", "grafana-data:/var/lib/grafana"],
+                        "./config/grafana/dashboards:/var/lib/grafana/dashboards:ro", "grafana-data:/var/lib/grafana",
+                        *ca],
             "networks": ["internal", "public"] if admin else ["internal"],
             **({"ports": [f"${{ADMIN_BIND}}:{P['grafana']}:3000"]} if admin else {}),
         }
@@ -537,7 +559,10 @@ def compose(recipe: dict, image: str) -> dict:
     if "grafana" in recipe["components"]:
         volumes["grafana-data"] = {}
     return {"name": name, "services": services,
-            "networks": {"internal": {"internal": True}, "public": {}},
+            # Named bridges: the host firewall (firewall/airgap.nft) recognises the stack's traffic by them.
+            "networks": {"internal": {"internal": True,
+                                      "driver_opts": {"com.docker.network.bridge.name": bridges["internal"]}},
+                         "public": {"driver_opts": {"com.docker.network.bridge.name": bridges["public"]}}},
             "volumes": volumes}
 
 
@@ -547,11 +572,11 @@ def _model_mount(model: dict) -> str:
     return f"${{LLMSTACK_MODELS_DIR}}/{model['folder'] or model['alias']}"
 
 
-def compose_yaml(recipe: dict, image: str) -> str:
+def compose_yaml(recipe: dict, image: str, policy=None) -> str:
     return ("# Docker Compose for the LLM Inference Stack (generated by LayerSmith).\n"
             "# Use bin/llmstack rather than calling docker compose directly: it starts models one at a time\n"
             "# and keeps the router to ready models. Models marked on-demand start with `llmstack model start`.\n"
-            "# Podman: use the Quadlet units in quadlet/ (bin/llmstack install).\n" + DUMP(compose(recipe, image)))
+            "# Podman: use the Quadlet units in quadlet/ (bin/llmstack install).\n" + DUMP(compose(recipe, image, policy)))
 
 
 # -------------------------------------------------------------- quadlet
@@ -583,23 +608,30 @@ def _container(name: str, unit: str, description: str, image: str, alias: str, e
     return _unit(sections, f"{unit}: {description}")
 
 
-def quadlet(recipe: dict, image: str) -> dict[str, str]:
+def quadlet(recipe: dict, image: str, policy=None) -> dict[str, str]:
     """Podman Quadlet units (Podman 5: Notify=healthy makes models start one after another)."""
+    policy = _policy(policy)
     name = recipe["name"]
     admin = recipe["admin_ports"]
+    bridges = ag_firewall.stack_interfaces(name)
+    ca = [("Volume", f"{policy.internal_ca}:{CA_PATH}:ro")] if policy.internal_ca else []
+    ca_env = [("Environment", f"{k}={v}") for k, v in _ca_env(policy).items()]
     images = {k: image_ref_of(v) for k, v in catalog.IMAGES.items()}
     units = {
         f"{name}-internal.network": _unit([("Unit", [("Description", "LLM stack internal network (no route out)")]),
-                                           ("Network", [("NetworkName", f"{name}-internal"), ("Internal", "true")])],
+                                           ("Network", [("NetworkName", f"{name}-internal"), ("Internal", "true"),
+                                                        ("InterfaceName", bridges["internal"])])],
                                           "internal network"),
         f"{name}-public.network": _unit([("Unit", [("Description", "LLM stack published ports")]),
-                                         ("Network", [("NetworkName", f"{name}-public")])], "published network"),
+                                         ("Network", [("NetworkName", f"{name}-public"),
+                                                      ("InterfaceName", bridges["public"])])], "published network"),
         f"{name}-webui-data.volume": _unit([("Volume", [("VolumeName", f"{name}-webui-data")])],
                                            "Open WebUI data: users, chats, settings"),
     }
     units[f"{name}-router.container"] = _container(
         name, "router", "vLLM Semantic Router v0.4.0", images["router"], "router",
-        [("Exec", "/app/config/config.yaml"), ("WorkingDir", "/app"), ("Environment", "HF_HUB_OFFLINE=1"),
+        [("Exec", "/app/config/config.yaml"), ("WorkingDir", "/app"),
+         *[("Environment", f"{k}={v}") for k, v in ag_components.env("semantic-router").items()], *ca_env, *ca,
          ("EnvironmentFile", "@LLMSTACK_DIR@/secrets/router.env"),
          ("Volume", "@LLMSTACK_DIR@/config/router:/app/config:ro,z"),
          ("Volume", "@LLMSTACK_MODELS_DIR@/router:/app/models:ro"),
@@ -627,7 +659,7 @@ def quadlet(recipe: dict, image: str) -> dict[str, str]:
         [f"{name}-router.service"], True)
     units[f"{name}-open-webui.container"] = _container(
         name, "open-webui", "Open WebUI", images["open-webui"], "open-webui",
-        [*[("Environment", f"{k}={v}") for k, v in webui_env(recipe).items()],
+        [*[("Environment", f"{k}={v}") for k, v in webui_env(recipe, policy).items()], *ca,
          ("EnvironmentFile", "@LLMSTACK_DIR@/secrets/webui.env"),
          ("Volume", f"{name}-webui-data.volume:/app/backend/data"),
          ("PublishPort", "@WEBUI_BIND@:@WEBUI_PORT@:8080"),
@@ -670,9 +702,7 @@ def quadlet(recipe: dict, image: str) -> dict[str, str]:
                                                       "Grafana data")
         units[f"{name}-grafana.container"] = _container(
             name, "grafana", "Grafana", images["grafana"], "grafana",
-            [("Environment", "GF_ANALYTICS_REPORTING_ENABLED=false GF_ANALYTICS_CHECK_FOR_UPDATES=false "
-                             "GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false GF_NEWS_NEWS_FEED_ENABLED=false "
-                             "GF_PLUGINS_PREINSTALL_DISABLED=true"),
+            [("Environment", " ".join(f"{k}={v}" for k, v in ag_components.env("grafana").items())), *ca_env, *ca,
              ("EnvironmentFile", "@LLMSTACK_DIR@/secrets/grafana.env"),
              ("Volume", "@LLMSTACK_DIR@/config/grafana/provisioning:/etc/grafana/provisioning:ro,z"),
              ("Volume", "@LLMSTACK_DIR@/config/grafana/dashboards:/var/lib/grafana/dashboards:ro,z"),
@@ -698,21 +728,23 @@ def _quadlet_model_mount(model: dict) -> str:
 # ---------------------------------------------------------------- files
 
 def files(recipe: dict, image: str, image_id: str | None = None, resolved_images: dict | None = None,
-          readme: str = "") -> dict[str, tuple[str, int]]:
+          readme: str = "", policy=None, build_id: str | None = None,
+          upload_url: str = "") -> dict[str, tuple[str, int]]:
     """{relative path: (content, mode)} of the deployment directory."""
+    policy = _policy(policy)
     out: dict[str, tuple[str, int]] = {}
 
     def add(path: str, text: str, mode: int = 0o644) -> None:
         out[path] = (text, mode)
 
     add("README.md", readme)
-    add(".env.example", env_example(recipe))
+    add(".env.example", env_example(recipe, policy))
     add("stack.yaml", stack_yaml(recipe, image))
     add("routing-policy.yaml", policy_yaml(recipe))
     add("models.tsv", models_tsv(recipe))
     add("images.tsv", images_tsv(recipe, image, image_id, resolved_images))
-    add("compose.yaml", compose_yaml(recipe, image))
-    for unit, text in quadlet(recipe, image).items():
+    add("compose.yaml", compose_yaml(recipe, image, policy))
+    for unit, text in quadlet(recipe, image, policy).items():
         add(f"quadlet/{unit}", text)
     for model in recipe["models"]:
         add(f"config/models/{model['alias']}.env", model_env_file(model, recipe))
@@ -729,6 +761,8 @@ def files(recipe: dict, image: str, image_id: str | None = None, resolved_images
     add("tests/routing-suite.json", json.dumps({"auto_model": recipe["policy"]["auto_model"],
                                                 "cases": catalog.ROUTING_SUITE}, indent=2, ensure_ascii=False) + "\n")
     add("bin/llmstack", (STACK_ASSETS / "llmstack").read_text(encoding="utf-8"), 0o755)
+    # Strict Air-Gap: host firewall, NetworkPolicy, Air-Gap Validation, offline support per component.
+    out.update(ag_stack.files(recipe, image, policy, build_id, upload_url))
     return out
 
 

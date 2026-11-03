@@ -380,7 +380,11 @@ def build(stack: dict, policy: dict, ready) -> dict:
             # internal network; everything except health and readiness needs the token in VSR_MGMT_TOKEN.
             "services": {"management_api": {"bind_address": "0.0.0.0", "port": 8080, "remote_exposure": False,
                                              "auth": {"mode": "bearer", "tokens": [
-                                                 {"env": "VSR_MGMT_TOKEN", "role": "operator"}]}}},
+                                                 {"env": "VSR_MGMT_TOKEN", "role": "operator"}]}},
+                         # The router's built-in default (v0.4.0) has OTLP tracing ON, to vllm-sr-jaeger:4317,
+                         # and this file is merged onto it: tracing is switched off explicitly, so nothing in
+                         # the stack tries to send traces anywhere.
+                         "observability": {"tracing": {"enabled": False}}},
             "model_catalog": _model_catalog(stack, uses_domain, uses_embedding),
         },
     }

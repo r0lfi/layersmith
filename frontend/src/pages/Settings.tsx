@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, formatBytes } from "../api";
 import { Banner, Card, Stat, useLoad } from "../components/ui";
+import { AirgapSettings } from "../components/Airgap";
 
 export default function SettingsPage() {
   const { data, error, loading, reload } = useLoad(() => api.settings());
@@ -163,6 +164,8 @@ export default function SettingsPage() {
           when one is reachable. Scanning reports; it never blocks a build.
         </p>
       </Card>
+
+      <AirgapSettings />
 
       <Card title="Storage">
         <div className="grid stats">

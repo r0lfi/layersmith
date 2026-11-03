@@ -88,7 +88,27 @@ class ModelService:
 
     # ------------------------------------------------------------- HTTP
 
+    @property
+    def hf_endpoint(self) -> str:
+        """Hugging Face, or in Strict Air-Gap Mode its internal mirror (huggingface=... under Internal Package
+        Repositories) unless LAYERSMITH_HF_ENDPOINT names one explicitly."""
+        import os
+
+        from layersmith.airgap import policy as airgap_policy
+
+        policy = airgap_policy.current()
+        mirror = policy.mirror_of("hf") if policy.strict else None
+        if mirror and not os.environ.get("LAYERSMITH_HF_ENDPOINT"):
+            return mirror.rstrip("/")
+        return self.settings.hf_endpoint
+
     def _get(self, url: str, headers: dict | None = None):
+        from layersmith.airgap import guard
+
+        try:
+            guard.check_outbound(url, "the model download")
+        except guard.ExternalAccessRefused as exc:
+            raise ModelError(str(exc))
         request = urllib.request.Request(url, headers={"User-Agent": f"LayerSmith/{config.VERSION}",
                                                        **(headers or {})})
         return self.opener.open(request, timeout=TIMEOUT)
@@ -99,7 +119,7 @@ class ModelService:
             raise ModelError(f"{repo_id!r} is not a Hugging Face model id like Qwen/Qwen3-8B")
         if not catalog.REVISION_RE.match(revision or "") or ".." in revision:
             raise ModelError(f"{revision!r} is not a valid revision")
-        url = (f"{self.settings.hf_endpoint}/api/models/{repo_id}/revision/"
+        url = (f"{self.hf_endpoint}/api/models/{repo_id}/revision/"
                f"{urllib.parse.quote(revision, safe='')}?blobs=true")
         try:
             with self._get(url) as response:
@@ -110,7 +130,7 @@ class ModelService:
                                  "Only open models can be downloaded.")
             raise ModelError(f"Hugging Face answered {exc.code} for {repo_id}")
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            raise ModelError(f"Cannot reach {self.settings.hf_endpoint}: {getattr(exc, 'reason', exc)}")
+            raise ModelError(f"Cannot reach {self.hf_endpoint}: {getattr(exc, 'reason', exc)}")
         if data.get("gated") not in (None, False):
             raise ModelError(f"{repo_id} is gated (its licence must be accepted on huggingface.co and a token is "
                              "needed). Only open models are supported; for Llama, the RedHatAI copies are open.")
@@ -276,7 +296,7 @@ class ModelService:
         if have == size:
             yield have
             return
-        url = f"{self.settings.hf_endpoint}/{repo_id}/resolve/{commit}/{urllib.parse.quote(entry['name'])}"
+        url = f"{self.hf_endpoint}/{repo_id}/resolve/{commit}/{urllib.parse.quote(entry['name'])}"
         headers = {"Range": f"bytes={have}-"} if have else {}
         with self._get(url, headers) as response:
             if have and response.status != 206:

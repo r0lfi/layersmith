@@ -5,6 +5,12 @@ from __future__ import annotations
 from layersmith.llmstack import catalog, render
 
 
+def _observe() -> int:
+    from layersmith.airgap import policy as airgap_policy
+
+    return airgap_policy.current().observe_seconds
+
+
 def markdown(recipe: dict, image: str) -> str:
     models = "\n".join(
         f"| `{m['alias']}` | {', '.join(catalog.ROLES[r]['label'] for r in m['roles'])} | "
@@ -101,6 +107,23 @@ Models → `{recipe['policy']['auto_model']}` → name it "Auto – Intelligent 
 
 Podman: the units in `quadlet/` are installed by `llmstack install` and start after a reboot (rootless:
 `loginctl enable-linger <user>`). Docker: containers that were running come back after a reboot.
+
+## Air gap: internal allowed, internet denied
+
+Every component runs offline (no telemetry, update checks or downloads; `airgap/components.json` lists the
+settings and what remains external). When the kit was made with Strict Air-Gap Mode on, it also has:
+
+```bash
+sudo bash setup.sh --firewall           # load firewall/airgap.nft before starting
+sudo llmstack firewall status           # is it loaded; blocked-traffic counters
+sudo llmstack airgap-validate           # Air-Gap Validation: internal tests, external tests per container,
+                                        # then {_observe()}s of observed traffic; report in airgap/reports/
+bash bin/airgap-validate client http://<server>:{recipe['webui_port']}/ > client.json   # on a workstation, then --client-report
+```
+
+The result is PASS, PASS_WITH_WARNINGS, FAIL or INCOMPLETE; a test that did not run is never a pass.
+`k8s/networkpolicy.yaml` is the same model for a Kubernetes/OpenShift namespace. See LayerSmith's
+docs/airgap.md.
 
 ## Warnings at build time
 

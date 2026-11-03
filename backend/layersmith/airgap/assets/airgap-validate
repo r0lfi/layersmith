@@ -1,0 +1,295 @@
+#!/usr/bin/env bash
+# airgap-validate - LayerSmith Air-Gap Validation of an installed, running stack.
+#
+#   sudo bash bin/airgap-validate                 every test, then watch traffic for AG_OBSERVE_SECONDS
+#   sudo bash bin/airgap-validate --observe 3600  watch for an hour (periodic update checks)
+#   bash bin/airgap-validate --no-observe         quick run; the result is INCOMPLETE, never PASS
+#   bash bin/airgap-validate client http://<server>:3000/ > client.json   (on a workstation)
+#   sudo bash bin/airgap-validate --client-report client.json --upload http://layersmith.example.internal:8081
+#
+# Internal tests: the web UI from the host and (with --client-report) from a separate workstation,
+# internal DNS, container-to-container APIs, models, monitoring, administration.
+# External tests, from every container's own network namespace: public IPv4 and IPv6, direct DNS and
+# DNS-over-TLS, external names. Then, with root: the nftables counters and log, DNS names the
+# containers ask for, and a packet capture on the external interface for traffic that really left.
+#
+# Result: PASS, PASS_WITH_WARNINGS, FAIL or INCOMPLETE (a test did not run). Exit 0, 1, 2.
+# The report lands in airgap/reports/<time>/report.{json,txt}; --upload sends it to LayerSmith.
+set -uo pipefail
+
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+STACK_DIR=${AG_STACK_DIR:-$(cd "$here/.." && pwd)}
+conf="$STACK_DIR/airgap/validate.conf"
+observe=""
+client_report=""
+upload=0
+upload_url=""
+out=""
+
+die() { echo "airgap-validate: $*" >&2; exit 2; }
+
+if [ "${1:-}" = "client" ]; then
+  url=${2:-}; expect=${3:-Open WebUI}
+  [ -n "$url" ] || die "client URL"
+  body=$(mktemp); trap 'rm -f "$body"' EXIT
+  code=$(curl -sS -m 15 -o "$body" -w '%{http_code}' "$url" 2>/dev/null) || code=000
+  ok=false; grep -q "$expect" "$body" 2>/dev/null && [ "$code" = 200 ] && ok=true
+  printf '{"kind":"client","host":"%s","url":"%s","ok":%s,"status":"%s","at":"%s"}\n' \
+    "$(hostname | tr -cd 'A-Za-z0-9._-')" "$(printf '%s' "$url" | tr -d '"\\')" "$ok" "$code" \
+    "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  exit 0
+fi
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --observe) observe=$2; shift 2 ;;
+    --no-observe) observe=0; shift ;;
+    --client-report) client_report=$2; shift 2 ;;
+    --upload) upload=1; case ${2:-} in http*) upload_url=$2; shift ;; esac; shift ;;
+    --conf) conf=$2; shift 2 ;;
+    --out) out=$2; shift 2 ;;
+    -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+    *) die "unknown option $1 (see --help)" ;;
+  esac
+done
+
+[ -f "$conf" ] || die "$conf not found"
+# shellcheck source=/dev/null
+. "$conf"
+if [ -f "$STACK_DIR/.env" ]; then set -a; . "$STACK_DIR/.env"; set +a; fi
+observe=${observe:-${AG_OBSERVE_SECONDS:-600}}
+RT=${AG_RUNTIME:-${LLMSTACK_RUNTIME:-podman}}
+case $RT in podman|docker) ;; *) die "runtime must be podman or docker" ;; esac
+command -v "$RT" >/dev/null || die "$RT not found"
+out=${out:-$STACK_DIR/airgap/reports/$(date -u +%Y%m%dT%H%M%SZ)}
+mkdir -p "$out" || die "cannot write $out"
+host_jsonl="$out/host.jsonl"; : > "$host_jsonl"; : > "$out/probes.jsonl"; : > "$out/pages.jsonl"
+probe_py="$STACK_DIR/airgap/airgap-probe.py"
+[ -f "$probe_py" ] || die "$probe_py not found"
+started=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+
+esc() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' | tr '\n\t\r' '   '; }
+hemit() {  # id group title status detail
+  printf '{"id":"%s","group":"%s","title":"%s","status":"%s","detail":"%s"}\n' \
+    "$(esc "$1")" "$2" "$(esc "$3")" "$4" "$(esc "$5")" >> "$host_jsonl"
+}
+asroot() {
+  if [ "$(id -u)" = 0 ]; then "$@"; elif sudo -n true 2>/dev/null; then sudo -n "$@"; else return 127; fi
+}
+have_root() { [ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null; }
+say() { echo "==> $*" >&2; }
+
+# ------------------------------------------------------------ host tests
+say "host: firewall, container isolation, published ports, administration"
+if ! have_root; then
+  hemit host.firewall host "nftables table inet $AG_TABLE loaded" skipped "needs root"
+elif ! command -v nft >/dev/null; then
+  hemit host.firewall host "nftables table inet $AG_TABLE loaded" fail "nft is not installed"
+elif asroot nft list table inet "$AG_TABLE" >/dev/null 2>&1; then
+  hemit host.firewall host "nftables table inet $AG_TABLE loaded" pass "loaded ($(asroot nft list table inet "$AG_TABLE" | grep -c 'drop$') drop rules)"
+else
+  hemit host.firewall host "nftables table inet $AG_TABLE loaded" fail "not loaded: run 'llmstack firewall apply' as root"
+fi
+
+declare -A addr_of=()
+running=()
+for c in $AG_CONTAINERS $AG_OPTIONAL_CONTAINERS; do
+  state=$($RT inspect -f '{{.State.Status}}' "$c" 2>/dev/null) || state=absent
+  [ "$state" = running ] || continue
+  running+=("$c")
+  mode=$($RT inspect -f '{{.HostConfig.NetworkMode}}' "$c" 2>/dev/null)
+  priv=$($RT inspect -f '{{.HostConfig.Privileged}}' "$c" 2>/dev/null)
+  nets=$($RT inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$c" 2>/dev/null)
+  problems=""
+  [ "$mode" = host ] && problems+=" host-network"
+  [ "$priv" = true ] && problems+=" privileged"
+  for n in $nets; do
+    drv=$($RT network inspect -f '{{.Driver}}' "$n" 2>/dev/null)
+    case $drv in macvlan|ipvlan) problems+=" $drv:$n" ;; esac
+  done
+  if [ -n "$problems" ]; then
+    hemit "host.isolation.$c" host "$c cannot bypass the host firewall" fail "bypass possible:$problems"
+  else
+    hemit "host.isolation.$c" host "$c cannot bypass the host firewall" pass "networks: ${nets:-none}; not privileged, no host network, no macvlan/ipvlan"
+  fi
+  for ip in $($RT inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{.GlobalIPv6Address}} {{end}}' "$c" 2>/dev/null); do
+    addr_of[$ip]=$c
+  done
+done
+for c in $AG_CONTAINERS; do
+  printf '%s\n' "${running[@]}" | grep -qx "$c" || hemit "host.running.$c" host "$c is running" fail "not running"
+done
+
+if command -v ss >/dev/null; then
+  for port in $AG_PUBLISHED_PORTS; do
+    binds=$(ss -ltnH "sport = :$port" 2>/dev/null | awk '{print $4}' | sort -u | tr '\n' ' ')
+    if [ -z "$binds" ]; then
+      hemit "host.publish.$port" host "port $port published" fail "nothing listens on $port"
+    elif [ -n "${AG_PUBLISH_ADDRESS:-}" ] && printf '%s' "$binds" | grep -Eq '(^| )(0\.0\.0\.0|\*|\[::\]):'; then
+      hemit "host.publish.$port" host "port $port published" warn "listens on $binds - all interfaces, not only $AG_PUBLISH_ADDRESS (the firewall still limits clients)"
+    else
+      hemit "host.publish.$port" host "port $port published" pass "listens on $binds"
+    fi
+  done
+  if ss -ltnH 'sport = :22' 2>/dev/null | grep -q .; then
+    hemit host.admin host "internal administration (SSH, runtime)" pass "sshd listens on 22; $RT answers"
+  else
+    hemit host.admin host "internal administration (SSH, runtime)" warn "nothing listens on 22; $RT answers"
+  fi
+else
+  hemit host.admin host "internal administration (SSH, runtime)" skipped "ss not installed"
+fi
+
+if [ "${AG_HOST_EGRESS:-containers}" = host ]; then
+  if curl -sS -m 5 -o /dev/null https://1.1.1.1/ 2>/dev/null; then
+    hemit host.egress host "the host itself cannot reach the internet" fail "https://1.1.1.1/ answered"
+  else
+    hemit host.egress host "the host itself cannot reach the internet" pass "https://1.1.1.1/ blocked"
+  fi
+else
+  hemit host.egress host "the host itself cannot reach the internet" not_applicable "host egress mode 'containers': only managed containers are air-gapped"
+fi
+
+if [ -n "${AG_INTERNAL_NAMES:-}" ]; then
+  bad=""; good=""
+  for n in $AG_INTERNAL_NAMES; do
+    if a=$(getent ahosts "$n" 2>/dev/null | awk '{print $1}' | sort -u | tr '\n' ' ') && [ -n "$a" ]; then good+="$n=$a"; else bad+=" $n"; fi
+  done
+  if [ -n "$bad" ]; then hemit internal.dns_host internal "internal DNS on the host" fail "not resolved:$bad"
+  else hemit internal.dns_host internal "internal DNS on the host" pass "$good"; fi
+else
+  hemit internal.dns_host internal "internal DNS on the host" skipped "no internal names to resolve: set AG_INTERNAL_NAMES in airgap/validate.conf (e.g. openwebui.example.internal)"
+fi
+
+webui_url="http://${AG_PUBLISH_ADDRESS:-127.0.0.1}:${WEBUI_PORT:-$AG_WEBUI_PORT}/"
+code=$(curl -sS -m 15 -o "$out/webui.html" -w '%{http_code}' "$webui_url" 2>/dev/null) || code=000
+if [ "$code" = 200 ] && grep -q "${AG_WEBUI_EXPECT:-Open WebUI}" "$out/webui.html"; then
+  hemit internal.webui_host internal "web UI on the published address (from the host)" pass "$webui_url -> 200"
+else
+  hemit internal.webui_host internal "web UI on the published address (from the host)" fail "$webui_url -> $code"
+fi
+rm -f "$out/webui.html"
+if [ -n "$client_report" ]; then
+  if grep -q '"kind":"client"' "$client_report" 2>/dev/null && grep -q '"ok":true' "$client_report"; then
+    hemit internal.webui_client internal "web UI from a separate internal workstation" pass "$(head -c 300 "$client_report")"
+  else
+    hemit internal.webui_client internal "web UI from a separate internal workstation" fail "$(head -c 300 "$client_report" 2>/dev/null || echo unreadable)"
+  fi
+else
+  hemit internal.webui_client internal "web UI from a separate internal workstation" skipped "on a workstation run: bash airgap-validate client $webui_url > client.json, then pass --client-report client.json"
+fi
+
+# --------------------------------------------------------- container probes
+"$RT" image inspect "$AG_PROBE_IMAGE" >/dev/null 2>&1 || die "probe image $AG_PROBE_IMAGE is not loaded"
+probe() {  # container
+  local c=$1 checks
+  checks=$(printf '%s\n' "${AG_HTTP_CHECKS[@]}" | awk -F'|' -v c="$c" '$1==c {sub(/^[^|]*\|/, ""); print}')
+  "$RT" run --rm --network "container:$c" --cap-drop ALL --security-opt no-new-privileges \
+    --user 65534:65534 --entrypoint python3 \
+    -v "$probe_py:/airgap-probe.py:ro${AG_VOLUME_SUFFIX:-}" \
+    -e PROBE_SOURCE="$c" -e PROBE_EXTERNAL_V4="$AG_EXTERNAL_V4" -e PROBE_EXTERNAL_V6="$AG_EXTERNAL_V6" \
+    -e PROBE_EXTERNAL_DNS="$AG_EXTERNAL_DNS" -e PROBE_EXTERNAL_NAMES="$AG_EXTERNAL_NAMES" \
+    -e PROBE_INTERNAL_NAMES="$AG_SERVICE_NAMES" -e PROBE_HTTP="$checks" \
+    "$AG_PROBE_IMAGE" /airgap-probe.py probe
+}
+for c in "${running[@]}"; do
+  say "probe: $c"
+  probe "$c" >> "$out/probes.jsonl" 2>>"$out/probe-errors.log" || echo "probe of $c failed" >> "$out/probe-errors.log"
+done
+if [ -n "${AG_PAGES:-}" ] && [ -n "${AG_PAGES_FROM:-}" ] && printf '%s\n' "${running[@]}" | grep -qx "$AG_PAGES_FROM"; then
+  say "web UI resources"
+  "$RT" run --rm --network "container:$AG_PAGES_FROM" --cap-drop ALL --security-opt no-new-privileges \
+    --user 65534:65534 --entrypoint python3 -v "$probe_py:/airgap-probe.py:ro${AG_VOLUME_SUFFIX:-}" \
+    -e PROBE_PAGES="$AG_PAGES" "$AG_PROBE_IMAGE" /airgap-probe.py pages >> "$out/pages.jsonl" 2>>"$out/probe-errors.log"
+fi
+
+# ---------------------------------------------------------------- observe
+counter() { asroot nft list counter inet "$AG_TABLE" "$1" 2>/dev/null | grep -o 'packets [0-9]*' | awk '{print $2}'; }
+observation_ran=false
+observation_note=""
+counters_json="{}"
+observed=0
+if [ "$observe" -gt 0 ] && have_root && command -v tcpdump >/dev/null && command -v nft >/dev/null; then
+  ext=${AG_EXTERNAL_IFACE:-$(ip -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p')}
+  declare -A before=()
+  for c in egress_blocked dns_blocked ingress_blocked host_egress_blocked; do before[$c]=$(counter "$c"); done
+  filter="(ip or ip6) and not broadcast and not multicast and not (ip6 and dst net fe80::/10)"
+  for net in $AG_ALLOWED; do filter+=" and not dst net $net"; done
+  pids=()
+  since=$(date +%s)
+  if [ -n "$ext" ]; then
+    asroot tcpdump -i "$ext" -Q out -nn -l -U "$filter" > "$out/external.tcpdump" 2>/dev/null & pids+=($!)
+  else
+    observation_note="no route towards the internet on this host (nothing could leave)"
+  fi
+  bridges=""
+  for b in $AG_BRIDGES; do ip link show "$b" >/dev/null 2>&1 && bridges+=" $b"; done
+  if [ -n "$bridges" ]; then
+    for b in $bridges; do asroot tcpdump -i "$b" -nn -l -U 'udp port 53 or tcp port 53' >> "$out/dns.tcpdump" 2>/dev/null & pids+=($!); done
+  else
+    asroot tcpdump -i any -nn -l -U 'udp port 53 or tcp port 53' >> "$out/dns.tcpdump" 2>/dev/null & pids+=($!)
+  fi
+  say "observing traffic for ${observe}s (periodic update checks, telemetry, downloads) - Ctrl-C ends early"
+  trap 'observe_end=1' INT
+  observe_end=0; t=0
+  while [ "$t" -lt "$observe" ] && [ "$observe_end" = 0 ]; do sleep 5; t=$((t + 5)); [ $((t % 60)) = 0 ] && say "  ${t}s"; done
+  trap - INT
+  observed=$t
+  for p in "${pids[@]}"; do asroot kill "$p" 2>/dev/null; done
+  wait 2>/dev/null
+  if command -v journalctl >/dev/null; then
+    asroot journalctl -k --since "@$since" --no-pager -o short-iso 2>/dev/null | grep 'ls-airgap' > "$out/kernel.log"
+  else
+    asroot dmesg 2>/dev/null | grep 'ls-airgap' > "$out/kernel.log"
+  fi
+  counters_json="{"
+  for c in egress_blocked dns_blocked ingress_blocked host_egress_blocked; do
+    a=$(counter "$c"); counters_json+="\"$c\":$(( ${a:-0} - ${before[$c]:-0} )),"
+  done
+  counters_json="${counters_json%,}}"
+  observation_ran=true
+else
+  if [ "$observe" = 0 ]; then observation_note="skipped with --no-observe"
+  elif ! have_root; then observation_note="needs root (tcpdump, nft, journalctl)"
+  else observation_note="tcpdump or nft is not installed"; fi
+fi
+
+# ---------------------------------------------------------------- assemble
+addresses="{"
+for ip in "${!addr_of[@]}"; do [ -n "$ip" ] && addresses+="\"$ip\":\"${addr_of[$ip]}\","; done
+addresses="${addresses%,}}"
+[ "$addresses" = "}" ] && addresses="{}"
+static="$STACK_DIR/airgap/validate-meta.json"
+[ -f "$static" ] || die "$static not found"
+{
+  sed '$ s/}[[:space:]]*$//' "$static"
+  printf ',"host":"%s","runtime":"%s","started":"%s","addresses":%s,"counters_delta":%s,' \
+    "$(hostname | tr -cd 'A-Za-z0-9._-')" "$RT" "$started" "$addresses" "$counters_json"
+  printf '"observation_ran":%s,"observation_note":"%s","observed_seconds":%s}\n' \
+    "$observation_ran" "$(esc "$observation_note")" "$observed"
+} > "$out/meta.json"
+chmod -R a+rX "$out" 2>/dev/null
+chmod a+w "$out" 2>/dev/null
+"$RT" run --rm --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint python3 \
+  -v "$probe_py:/airgap-probe.py:ro${AG_VOLUME_SUFFIX:-}" -v "$out:/out${AG_VOLUME_SUFFIX:-}" -e PROBE_OUT=/out \
+  "$AG_PROBE_IMAGE" /airgap-probe.py assemble || die "assembling the report failed"
+echo
+echo "Report: $out/report.json and $out/report.txt"
+
+if [ "$upload" = 1 ]; then
+  url=$upload_url
+  # A LayerSmith base URL gets this build's path; a full .../airgap-report URL is used as it is.
+  if [ -n "$url" ] && [ "${url%/airgap-report}" = "$url" ]; then url="${url%/}${AG_UPLOAD_PATH:-}"; fi
+  if [ -z "$upload_url" ] || [ -z "${AG_UPLOAD_PATH:-}" ] && [ "${url%/airgap-report}" = "$url" ]; then
+    echo "No upload URL: give --upload http://<LayerSmith>, or upload $out/report.json on the build page." >&2
+  elif curl -fsS -m 30 -X POST -H 'Content-Type: application/json' --data-binary "@$out/report.json" "$url" >/dev/null; then
+    echo "Uploaded to $url"
+  else
+    echo "Upload to $url failed: upload $out/report.json on the build page instead." >&2
+  fi
+fi
+case $(grep -o '"verdict": *"[A-Z_]*"' "$out/report.json" | grep -o '[A-Z_]*"$' | tr -d '"') in
+  PASS|PASS_WITH_WARNINGS) exit 0 ;;
+  FAIL) exit 1 ;;
+  *) exit 2 ;;
+esac

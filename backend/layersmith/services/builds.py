@@ -21,6 +21,8 @@ from pathlib import Path
 
 from layersmith import config
 from layersmith.backends.base import BuildError
+from layersmith.airgap import buildprep as airgap_buildprep
+from layersmith.airgap import policy as airgap_policy
 from layersmith.core import containerfile as cf
 from layersmith.core.spec import export_filename, image_ref
 from sqlalchemy import select
@@ -460,10 +462,19 @@ class BuildService:
                     build.containerfile, build.packages = text, packages
                     for warning in warnings:
                         self._emit(build_id, f"WARNING: {warning}")
+                policy = airgap_policy.current()
+                if policy.strict:
+                    self._airgap_prepare(build_id, build, policy)
                 session.commit()
 
                 reference = build.image_ref
                 context = self.prepare_context(build)
+                if policy.strict:
+                    checked = airgap_buildprep.check_context(context, policy)
+                    for note in checked.notes:
+                        self._emit(build_id, f"Strict Air-Gap: {note}")
+                    if checked.errors:
+                        raise BuildError(str(airgap_buildprep.AirgapBuildError(checked.errors)))
                 self._set_status(build_id, "building")
                 info = self.backend.build(context, reference, build.architecture,
                                           lambda line: self._emit(build_id, line))
@@ -508,6 +519,22 @@ class BuildService:
             # uploaded files and can be large.
             if not self.settings.keep_build_contexts:
                 shutil.rmtree(self.context_dir(build_id), ignore_errors=True)
+
+    def _airgap_prepare(self, build_id: str, build: Build, policy) -> None:
+        """Strict Air-Gap Mode: internal mirrors in, everything external out - or no build at all."""
+        errors, _ = policy.problems()
+        if errors:
+            raise BuildError("Strict Air-Gap Mode is on but not usable: " + " ".join(errors))
+        reference_for = getattr(self.backend, "reference_for", None) or (lambda ref: ref)
+        prepared = airgap_buildprep.prepare(build.containerfile or "", policy, reference_for)
+        for note in prepared.notes:
+            self._emit(build_id, f"Strict Air-Gap: {note}")
+        if prepared.errors:
+            raise BuildError(str(airgap_buildprep.AirgapBuildError(prepared.errors)))
+        if prepared.text != build.containerfile:
+            self._emit(build_id, "Strict Air-Gap: the Containerfile now uses internal mirrors only "
+                                 "(source/Containerfile is the exact file built)")
+        build.containerfile = prepared.text
 
     # ------------------------------------------------------------ removal
 

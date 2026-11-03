@@ -82,6 +82,11 @@ and shows you the Containerfile it produced before anything is built.
   and each build records its Containerfile, base digest, package list, file
   checksums and log.
 - **Digest-pinned bases**, so a rebuild does not silently follow a moved tag.
+- **Strict Air-Gap Mode** — internal access allowed, internet denied: builds
+  only from the internal registry and package mirrors (anything external stops
+  the build), every shipped component configured offline, an nftables host
+  firewall (IPv4 and IPv6) and NetworkPolicy in the kit, and an Air-Gap
+  Validation report from the target host. See [docs/airgap.md](docs/airgap.md).
 - **LLM models for offline GPU hosts** — download open models from Hugging
   Face on the Models page (with a curated list for NVIDIA H200), verified
   against Hugging Face's checksums and handed over in parts under 1 GB with
@@ -369,6 +374,7 @@ Everything is optional; see [.env.example](.env.example) for the full list.
 | `LAYERSMITH_SPLIT_PART_BYTES` | `900000000` | Part size of a split archive (at most 900 MB) |
 | `LAYERSMITH_MODEL_DIR` | `$DATA/models` | Downloaded LLM models |
 | `LAYERSMITH_HF_ENDPOINT` | `https://huggingface.co` | Where models are downloaded from |
+| `LAYERSMITH_STRICT_AIRGAP_MODE` | off | Strict Air-Gap Mode; its other settings (internal CIDRs, DNS, registry, mirrors, ...) are in [docs/airgap.md](docs/airgap.md) |
 
 The seven paths under the data directory are also editable at runtime in
 **Settings → Storage**. A value set in the environment wins and is shown

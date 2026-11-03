@@ -86,3 +86,15 @@ def describe(settings) -> dict:
         },
         "scanners": probe_all(settings),
     }
+
+
+def airgap_components() -> dict[str, dict]:
+    """Offline behaviour of every scanner that has one, for the air-gap component list."""
+    import sys
+
+    out = {}
+    for cls in (TrivyScanner, NoneScanner):
+        component = getattr(sys.modules[cls.__module__], "AIRGAP_COMPONENT", None)
+        if component:
+            out[f"scanner-{cls.name}"] = component
+    return out

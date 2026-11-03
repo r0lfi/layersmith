@@ -220,6 +220,16 @@ downloaded at any point.
 The air-gap bundle of the build (**Air-gap bundle** on the build page) also
 carries `llm-stack/`, the same deployment files, next to the vLLM image.
 
+## Strict Air-Gap Mode
+
+Every kit is configured offline (vLLM usage statistics, Hugging Face, Open
+WebUI's update check and external features, Grafana's reporting, and the
+router's tracing, which v0.4.0 turns on by default, are all off). With Strict
+Air-Gap Mode on in LayerSmith the kit also brings the host firewall
+(`setup.sh --firewall`, `llmstack firewall`), a NetworkPolicy, Open WebUI on
+the internal publish address and `llmstack airgap-validate`. See
+[airgap.md](airgap.md).
+
 ## Tests
 
 | Test | Where | What |

@@ -18,6 +18,9 @@ MAX_TAGS = 2000
 
 
 def _get(url: str, token: str | None = None) -> dict:
+    from layersmith.airgap import guard
+
+    guard.check_outbound(url, "the upstream tag lookup")
     headers = {"Accept": "application/json", "User-Agent": "LayerSmith"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -33,6 +36,9 @@ def _tags(registry: str, repository: str) -> list[str]:
                  f"&scope=repository:{repository}:pull")["token"]
     tags, url = [], f"https://registry-1.docker.io/v2/{repository}/tags/list?n=1000"
     while url and len(tags) < MAX_TAGS:
+        from layersmith.airgap import guard
+
+        guard.check_outbound(url, "the upstream tag lookup")
         request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}",
                                                        "User-Agent": "LayerSmith"})
         with urllib.request.urlopen(request, timeout=TIMEOUT) as response:

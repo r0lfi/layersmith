@@ -10,6 +10,7 @@ import { AiMlPanel } from "../components/AiMl";
 import { OpenShiftPanel } from "../components/OpenShift";
 import { OpencodePanel } from "../components/Opencode";
 import { LlmStackPanel } from "../components/LlmStack";
+import { AirgapValidationPanel } from "../components/Airgap";
 import { BuildDownloadLinks, CopyLink } from "../components/DownloadLinks";
 
 function LogLine({ line }: { line: string }) {
@@ -258,6 +259,9 @@ export default function BuildDetail() {
       {build.opencode && <OpencodePanel build={build} />}
       {build.aiml && <AiMlPanel build={build} onChange={(aiml) => setData({ ...build, aiml })} reload={reload} />}
       {build.aiml?.recipe?.stack && <LlmStackPanel buildId={build.id} aiml={build.aiml} buildReady={build.status === "ready"} />}
+      {build.aiml?.recipe?.stack && build.status === "ready" && (
+        <AirgapValidationPanel build={build} onChange={(airgap_validation) => setData({ ...build, airgap_validation })} />
+      )}
       {build.gpu_benchmark && build.status === "ready" && build.has_export && <GpuKit buildId={build.id} />}
 
       {build.status === "ready" && (
