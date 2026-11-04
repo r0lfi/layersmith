@@ -5,12 +5,14 @@ import { Banner, Card, usePoll } from "./ui";
 import { FileTable } from "../pages/Models";
 import { DownloadAllButton } from "./DownloadAll";
 
-/** The LLM Inference Stack on a build page: its self-test and the kit for the air-gapped GPU server. */
-export function LlmStackPanel({ buildId, aiml, buildReady }: { buildId: string; aiml: AimlDetail; buildReady: boolean }) {
+/**
+ * The air-gap package of an LLM Inference Stack: everything the air-gapped server needs, in files
+ * under 1 GB. Shown at the top of the build page - it is what the build is for.
+ */
+export function StackPackageCard({ buildId }: { buildId: string }) {
   const [kit, setKit] = useState<StackKit | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(false);
-  const test = aiml.stack_test;
 
   const load = useCallback(() => {
     api.stackKit(buildId).then(setKit, (exc: Error) => setError(exc.message));
@@ -30,11 +32,114 @@ export function LlmStackPanel({ buildId, aiml, buildReady }: { buildId: string; 
     }
   }
 
-  const script = (name: string) => kit?.files.find((file) => file.name === name);
+  const file = (name: string) => kit?.files.find((f) => f.name === name);
+  const link = (name: string, label = name) => {
+    const f = file(name);
+    return f ? <a className="button" href={f.url}>{label}</a> : null;
+  };
+  const llms = kit?.models.filter((m) => m.kind === "llm").length ?? 0;
+  const routerModels = kit ? kit.models.length - llms : 0;
+  const images = kit ? kit.images.length + 1 : 0;
+  const downloadable = kit?.files.filter((f) => f.size !== undefined) ?? [];
+
+  return (
+    <div style={{ marginBottom: "1rem" }} id="airgap-package">
+      <Card title="Air-gap package: everything for the air-gapped environment">
+        {error && <Banner>{error}</Banner>}
+        <p style={{ marginTop: 0 }}>
+          This is <strong>all</strong> you carry over: {images || "the"} container images (one per service:
+          vLLM, router, Envoy, Open WebUI, Prometheus, Grafana, …), {llms} models{routerModels ? ` and ${routerModels} router models` : ""},
+          the configuration and the scripts. Nothing else is needed on the other side, and nothing is downloaded there.
+        </p>
+        {!kit ? <p className="dim">Loading…</p> : (
+          <>
+            <p>
+              <strong>Every file is under 1 GB</strong>
+              {kit.largest_bytes ? <> (largest: {formatDecimalBytes(kit.largest_bytes)})</> : null}: everything is
+              already split, so it fits a file server with a 1 GB upload limit.
+              {" "}{downloadable.length} files, {formatDecimalBytes(kit.total_bytes)} in total.
+            </p>
+
+            {kit.ready ? (
+              <div style={{ marginBottom: "0.8rem" }}>
+                <DownloadAllButton files={downloadable} script={file("download-all.sh")}
+                                   label={`Download all (${downloadable.length} files, ${formatDecimalBytes(kit.total_bytes)})`}
+                                   nextStep="sudo bash setup.sh" host="air-gapped server" />
+              </div>
+            ) : (
+              <p>
+                {kit.build_ready
+                  ? <button className="primary" onClick={prepare}>{busy ? "Preparing…" : "Prepare package"}</button>
+                  : <button className="primary" disabled>Prepare package</button>}{" "}
+                <span className="faint">
+                  {kit.build_ready ? <>Pulls the pinned images, downloads the models (see the <Link to="/models">Models page</Link>) and
+                    splits everything. It starts by itself after a build.</> : "Available once the build is ready."}
+                </span>
+              </p>
+            )}
+
+            <div className="row" style={{ gap: "0.5rem", flexWrap: "wrap" }}>
+              {link("INSTALL.md", "INSTALL.md (read first)")}
+              {link("join-all.sh")}
+              {link("load-images.sh")}
+              {link("setup.sh")}
+              {kit.ready && link("download-all.sh")}
+              <button className="ghost" onClick={() => setShowFiles(!showFiles)}>{showFiles ? "Hide contents" : "Contents"}</button>
+            </div>
+
+            {showFiles && (
+              <div style={{ marginTop: "0.8rem" }}>
+                <table className="table">
+                  <thead><tr><th>Part of the package</th><th>State</th></tr></thead>
+                  <tbody>
+                    <tr><td>vLLM image <span className="mono">{kit.image}</span></td>
+                      <td>{kit.image_split === "ready" ? "ready" : kit.image_split === "running" ? "computing checksums…" : kit.build_ready ? "not prepared" : "after the build"}</td></tr>
+                    {kit.images.map((i) => (
+                      <tr key={i.id}><td>{i.label} <span className="mono faint">{i.reference}</span></td>
+                        <td>{i.state === "ready" ? `ready (${formatDecimalBytes(i.size ?? 0)})` : i.state === "failed" ? `failed: ${i.error}` : i.step ?? i.state}</td></tr>
+                    ))}
+                    {kit.models.map((m) => (
+                      <tr key={m.alias}><td>{m.kind === "router" ? "Router model" : "Model"} <span className="mono">{m.repo_id}</span>
+                        {m.kind === "llm" && <span className="faint"> ({m.alias})</span>}</td>
+                        <td>{m.status}{m.progress && m.bytes ? ` ${Math.round((m.progress / m.bytes) * 100)}%` : ""}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+                <FileTable files={downloadable} />
+              </div>
+            )}
+
+            <h3>On the air-gapped server</h3>
+            <pre className="code">{`# copy the folder over, then in it:
+sudo bash setup.sh            # all of it: join, check, load, install into /opt/llmstack, firewall, start
+
+# or step by step:
+bash join-all.sh              # put all parts back together, check every sha256
+sudo bash load-images.sh      # load all images into podman
+sudo bash setup.sh            # install and start (skips what is already done)
+
+llmstack status               # what runs, which models are ready
+# Open WebUI: http://<server>:3000 - admin login in /opt/llmstack/secrets/webui.env`}</pre>
+            <p className="faint">
+              One container per service, each running all the time and back after a reboot. Their settings are plain
+              files in <span className="mono">/opt/llmstack</span>: one compose file per container
+              in <span className="mono">compose/</span>, one Quadlet unit per container
+              in <span className="mono">quadlet/</span>, configuration in <span className="mono">config/</span>. Edit, then
+              {" "}<span className="mono">llmstack restart &lt;service&gt;</span>. INSTALL.md says which file belongs to which container.
+            </p>
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/** The LLM Inference Stack's self-test on the build server. */
+export function LlmStackPanel({ aiml, buildReady }: { buildId: string; aiml: AimlDetail; buildReady: boolean }) {
+  const test = aiml.stack_test;
   return (
     <div style={{ marginTop: "1rem" }} id="llm-stack">
       <Card title="LLM Inference Stack">
-        {error && <Banner>{error}</Banner>}
         <h3 style={{ marginTop: 0 }}>Stack self-test (build server, no GPU)</h3>
         {!test ? <p className="faint">{buildReady ? "Not run for this build." : "Runs after the build."}</p> : (
           <table className="table">
@@ -45,55 +150,8 @@ export function LlmStackPanel({ buildId, aiml, buildReady }: { buildId: string; 
             </tbody>
           </table>
         )}
-        <p className="faint">The models themselves can only be tested on the GPU server: <span className="mono">llmstack test</span>.</p>
-
-        <h3>Stack kit — everything for the GPU server, in parts under 1 GB</h3>
-        {!kit ? <p className="dim">Loading…</p> : (
-          <>
-            <table className="table">
-              <thead><tr><th>Part</th><th>State</th></tr></thead>
-              <tbody>
-                <tr><td>vLLM image <span className="mono">{kit.image}</span></td>
-                  <td>{kit.image_split === "ready" ? "ready" : kit.image_split === "running" ? "computing checksums…" : kit.build_ready ? "not prepared" : "after the build"}</td></tr>
-                {kit.images.map((i) => (
-                  <tr key={i.id}><td>{i.label} <span className="mono faint">{i.reference}</span></td>
-                    <td>{i.state === "ready" ? `ready (${formatDecimalBytes(i.size ?? 0)})` : i.state === "failed" ? `failed: ${i.error}` : i.step ?? i.state}</td></tr>
-                ))}
-                {kit.models.map((m) => (
-                  <tr key={m.alias}><td>{m.kind === "router" ? "Router model" : "Model"} <span className="mono">{m.repo_id}</span>
-                    {m.kind === "llm" && <span className="faint"> ({m.alias})</span>}</td>
-                    <td>{m.status}{m.progress && m.bytes ? ` ${Math.round((m.progress / m.bytes) * 100)}%` : ""}</td></tr>
-                ))}
-              </tbody>
-            </table>
-            {!kit.ready && kit.build_ready && (
-              <p><button onClick={prepare}>{busy ? "Preparing…" : "Prepare kit"}</button>{" "}
-                <span className="faint">Pulls the pinned images, downloads the models (see the <Link to="/models">Models page</Link>) and splits everything. It starts by itself after a build.</span></p>
-            )}
-            <p className="faint">{kit.files.length} files, {formatDecimalBytes(kit.total_bytes)}.</p>
-            {kit.ready && (
-              <div style={{ marginBottom: "0.8rem" }}>
-                <DownloadAllButton files={kit.files.filter((file) => file.size !== undefined)}
-                                   script={script("download-all.sh")} nextStep="sudo bash setup.sh" host="GPU server" />
-              </div>
-            )}
-            <div className="row" style={{ gap: "0.5rem", flexWrap: "wrap" }}>
-              {kit.ready && script("download-all.sh") ? <a className="button" href={script("download-all.sh")!.url}>download-all.sh</a>
-                : <button className="primary" disabled title="Wait until every part is ready">download-all.sh</button>}
-              {script("setup.sh") && <a className="button" href={script("setup.sh")!.url}>setup.sh</a>}
-              {script("llmstack-files.tar") && <a className="button" href={script("llmstack-files.tar")!.url}>Stack files (.tar)</a>}
-              <button className="ghost" onClick={() => setShowFiles(!showFiles)}>{showFiles ? "Hide all files" : "All files"}</button>
-            </div>
-            {showFiles && <div style={{ marginTop: "0.6rem" }}><FileTable files={kit.files.filter((f) => f.size !== undefined)} /></div>}
-            <h3>On the GPU server</h3>
-            <pre className="code">{`# copy the kit folder over, then:
-sudo bash setup.sh            # checks, loads images, installs models, installs and starts the stack
-llmstack status               # ready models and where each route goes
-llmstack route "Skriv et Python-skript som teller ord"   # which model would answer, and why
-llmstack test                 # /v1/models + /v1/chat/completions per model and through the router
-# Open WebUI: http://<server>:3000 - admin login in secrets/webui.env; vllm-sr/auto is preselected`}</pre>
-          </>
-        )}
+        <p className="faint">The models themselves can only be tested on the GPU server: <span className="mono">llmstack test</span>.
+          The package to carry over is at the <a href="#airgap-package">top of this page</a>.</p>
       </Card>
     </div>
   );

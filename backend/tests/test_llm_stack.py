@@ -590,6 +590,10 @@ def test_api_catalog_resolve_and_build_kit(client, monkeypatch):
     assert {i["id"] for i in view["images"]} == {"router", "envoy", "open-webui", "prometheus", "grafana"}
     names = [f["name"] for f in view["files"]]
     assert "setup.sh" in names and "llmstack-files.tar" in names
+    assert "join-all.sh" in names and "load-images.sh" in names
+    assert view["largest_bytes"] < 1_000_000_000                 # every file fits a 1 GB upload limit
+    join = client.get(f"/api/builds/{started['id']}/stack/join-all.sh")
+    assert join.status_code == 200 and "setup.sh\" --join-only" in join.text
     tar = client.get(f"/api/builds/{started['id']}/stack/llmstack-files.tar")
     assert tar.status_code == 200 and tarfile.open(fileobj=io.BytesIO(tar.content)).getmember("llmstack/compose.yaml")
     setup = client.get(f"/api/builds/{started['id']}/stack/setup.sh")
@@ -602,3 +606,66 @@ def test_api_catalog_resolve_and_build_kit(client, monkeypatch):
         names = archive.getnames()
     assert any(n.endswith("/llm-stack/compose.yaml") for n in names)
     assert any(n.endswith("/llm-stack/quadlet/llmstack-router.container") for n in names)
+
+
+# ------------------------------------------------- one compose file per container
+
+def test_one_compose_file_per_container_that_works_on_its_own():
+    recipe = recipes.resolve(recipes.default_request("h200"), strict=False)
+    tree = render.files(recipe, "localhost/x-vllm:1.0.0", None)
+    whole = yaml.safe_load(tree["compose.yaml"][0])
+    per = {path.split("/")[1][:-5]: yaml.safe_load(text) for path, (text, _) in tree.items()
+           if path.startswith("compose/")}
+    assert set(per) == set(whole["services"])                    # one file for every container
+    for svc, doc in per.items():
+        assert list(doc["services"]) == [svc]
+        # A project of its own (compose tools stop the rest of a project), sharing networks and volumes by name.
+        assert doc["name"] == f"{recipe['name']}-{svc}"
+        assert all(net["name"] == f"{recipe['name']}_{key}" for key, net in doc["networks"].items())
+        assert all(vol["name"] == f"{recipe['name']}_{key}" for key, vol in doc.get("volumes", {}).items())
+        spec = doc["services"][svc]
+        assert spec["restart"] == "always" and "depends_on" not in spec and "profiles" not in spec
+        assert not any(v.startswith("./") for v in spec.get("volumes", []) + spec.get("env_file", []))
+    gpu = per["vllm-general"]["services"]["vllm-general"]
+    assert gpu["devices"] == ["nvidia.com/gpu=0"] and "deploy" not in gpu and "label=disable" in gpu["security_opt"]
+    prom = per["prometheus"]["services"]["prometheus"]["volumes"]
+    assert "../config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro,z" in prom
+    assert "prometheus-data:/prometheus" in prom                 # a named volume is not relabelled
+    assert "Restart=always" in tree[f"quadlet/{recipe['name']}-prometheus.container"][0]
+
+
+def test_docker_stack_keeps_docker_gpu_reservations_in_its_compose_files():
+    request = recipes.default_request("h200")
+    request["runtime"] = "docker"
+    recipe = recipes.resolve(request, strict=False)
+    spec = render.service_compose(recipe, "localhost/x-vllm:1.0.0")["vllm-general"]["services"]["vllm-general"]
+    assert spec["deploy"]["resources"]["reservations"]["devices"][0]["driver"] == "nvidia"
+    assert not any(v.endswith(",z") for v in spec["volumes"])
+
+
+def test_join_and_load_scripts_run_one_step_of_setup():
+    scripts = kit.helper_scripts()
+    assert set(scripts) == {"join-all.sh", "load-images.sh"}
+    for name, flag in (("join-all.sh", "--join-only"), ("load-images.sh", "--load-only")):
+        assert subprocess.run(["bash", "-n"], input=scripts[name], text=True).returncode == 0
+        assert f'setup.sh" {flag} "$@"' in scripts[name]
+    setup = kit.setup_script(stack_name="s", runtime="podman", vllm=None, images=[], models=[],
+                             router_models=[], metadata=[], webui_port=3000)
+    assert subprocess.run(["bash", "-n"], input=setup, text=True).returncode == 0
+    assert "--join-only) mode=\"join\"" in setup and "--load-only) mode=\"load\"" in setup
+
+
+def test_install_guide_says_it_is_everything_and_where_each_setting_is():
+    guide = kit.install_guide(stack_name="s", runtime="podman", webui_port=3000, models=["general"],
+                              total_gb=78.2, components=["prometheus"], largest_gb=0.9)
+    assert "everything the air-gapped environment needs" in guide and "under 1 GB" in guide
+    assert "bash join-all.sh" in guide and "load-images.sh" in guide
+    assert "| `prometheus` |" in guide and "config/prometheus/prometheus.yml" in guide
+    assert "| `vllm-general` |" in guide and "llmstack restart" in guide
+    assert "| `grafana` |" not in guide                          # only the components this stack has
+
+
+def test_llmstack_has_restart_for_any_service():
+    text = (render.STACK_ASSETS / "llmstack").read_text()
+    assert subprocess.run(["bash", "-n"], input=text, text=True).returncode == 0
+    assert "  restart) cmd_restart" in text and "ln -sfn ../.env compose/.env" in text

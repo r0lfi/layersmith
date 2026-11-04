@@ -4,6 +4,9 @@
 #   llmstack install              Podman: install the Quadlet units (systemd); both: create directories
 #   llmstack up                   start the stack; models that start automatically come up one by one
 #   llmstack down                 stop everything (data, chats and models stay)
+#   llmstack restart SERVICE|all  apply your edits: config/, .env, quadlet/ or compose files, then restart
+#                                 (SERVICE: router, envoy, sync, open-webui, prometheus, grafana, dcgm-exporter,
+#                                 or a model alias / vllm-ALIAS)
 #   llmstack status               containers, ready models, where each route goes now
 #   llmstack health               router, Envoy, every model and Open WebUI answer
 #   llmstack verify               images have the expected IDs, models are installed
@@ -176,6 +179,8 @@ cmd_install() {
   mkdir -p "$CACHE_DIR" config/router secrets
   for alias in "${ALIASES[@]}"; do mkdir -p "$CACHE_DIR/$alias"; done
   [ -f .env ] || die ".env is missing: copy .env.example to .env (setup.sh does this)"
+  # compose/<service>.yaml read their variables from compose/.env: the same file as ../.env.
+  [ -d compose ] && ln -sfn ../.env compose/.env
   for f in secrets/webui.env secrets/router.env; do [ -f "$f" ] || die "$f is missing (setup.sh creates it)"; done
   if [ "$RT" = docker ]; then
     docker compose version >/dev/null 2>&1 || die "the Docker Compose plugin is not installed"
@@ -223,6 +228,26 @@ cmd_up() {
   done
   info "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  (admin login: secrets/webui.env)"
   sleep 2; cmd_status
+}
+
+cmd_restart() {
+  [ $# -ge 1 ] || die "restart SERVICE (or all)"
+  local svc=$1 alias
+  # Podman: the units in quadlet/ are copied at install time, so edits there need a fresh install.
+  if [ "$RT" = podman ]; then cmd_install >/dev/null || die "llmstack install failed"; fi
+  if [ "$svc" = all ]; then cmd_down; cmd_up; return; fi
+  for alias in "${ALIASES[@]}"; do
+    if [ "$svc" = "$alias" ] || [ "$svc" = "${M_SERVICE[$alias]}" ]; then
+      model_stop "$alias"; model_start "$alias" --force; return
+    fi
+  done
+  case " ${CORE[*]} ${OPTIONAL[*]} " in *" $svc "*) ;; *) die "no service '$svc' (services: ${CORE[*]} ${OPTIONAL[*]}; models: ${ALIASES[*]})" ;; esac
+  info "Restarting $svc"
+  if [ "$RT" = podman ]; then
+    "${SYSTEMCTL[@]}" restart "$(container "$svc").service" || die "$svc did not start (journalctl ${SYSTEMCTL[1]-} -u $(container "$svc"))"
+  else
+    compose up -d --no-deps --force-recreate "$svc" || die "docker compose up $svc failed"
+  fi
 }
 
 cmd_down() {
@@ -570,6 +595,7 @@ case "$command" in
   install) cmd_install ;;
   up|start) cmd_up ;;
   down|stop) cmd_down ;;
+  restart) cmd_restart "$@" ;;
   status) cmd_status ;;
   health) cmd_health ;;
   verify) cmd_verify ;;

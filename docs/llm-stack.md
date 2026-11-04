@@ -15,7 +15,7 @@ with Podman or Docker on an air-gapped host:
 **Dashboard → Quick build → LLM Inference Stack**, or **Create image →
 LLM Inference Stack** (also linked from AI / ML / GPU). The result is an
 ordinary LayerSmith build of the vLLM image, with the same versions, log,
-export, air-gap bundle and scanning, plus a **Stack kit** on the build page.
+export and scanning, plus the **Air-gap package** at the top of the build page.
 
 ## The wizard
 
@@ -131,7 +131,8 @@ by itself. As a result:
 Inside `/opt/llmstack` on the GPU server (see the README in the kit):
 
 ```
-compose.yaml  quadlet/*      Docker Compose / Podman Quadlet units (systemd, autostart)
+compose.yaml  quadlet/*      Docker Compose / Podman Quadlet units (systemd, autostart, Restart=always)
+compose/<service>.yaml       one compose file per container (own project, shared networks/volumes by name)
 .env.example  secrets/       settings; WEBUI_SECRET_KEY, router token, Grafana password
 stack.yaml    routing-policy.yaml   models and routing
 config/models/<alias>.env    the vllm serve settings of each model
@@ -194,8 +195,9 @@ dashboard provisioned; its admin password is in `secrets/grafana.env`.
 
 ## Air-gapped installation
 
-The **Stack kit** on the build page brings everything, in parts of at most
-900 MB, each with its sha256:
+The **Air-gap package** at the top of the build page is everything the
+air-gapped server needs, in files of at most 900 MB (under a 1 GB upload
+limit), each with its sha256:
 
 - the vLLM image (the build's own export, split);
 - the router, Envoy and Open WebUI images (and Prometheus, Grafana, DCGM),
@@ -204,7 +206,9 @@ The **Stack kit** on the build page brings everything, in parts of at most
 - every model and the router's two Vela models, from the Models page's
   downloads (checked against Hugging Face's checksums), with their
   `install-<model>.sh`;
-- `llmstack-files.tar` (the deployment directory) and `setup.sh`.
+- `llmstack-files.tar` (the deployment directory), `setup.sh`, `INSTALL.md`,
+  `join-all.sh` (puts every part back together: `setup.sh --join-only`) and
+  `load-images.sh` (loads every image: `setup.sh --load-only`).
 
 **Download all** (or `download-all.sh` where LayerSmith is reachable), carry
 the folder over, then `sudo bash setup.sh`. In order, it checks the runtime
@@ -217,8 +221,17 @@ policy; generates the secrets; then runs `llmstack install`, `llmstack verify`
 and `llmstack up`. Running it again updates an installed stack. Nothing is
 downloaded at any point.
 
-The air-gap bundle of the build (**Air-gap bundle** on the build page) also
-carries `llm-stack/`, the same deployment files, next to the vLLM image.
+Every container's settings are plain files in `/opt/llmstack` (`config/`,
+`.env`, `quadlet/`, `compose/`); `llmstack restart <service>` applies an edit
+(reinstalling the Quadlet units first on Podman). The Quadlet units are what
+`llmstack up` uses; the per-container compose files are for `podman compose` /
+`docker compose` (`cd compose && podman compose -f prometheus.yaml up -d`),
+with SELinux relabelling and CDI GPU names on Podman. Use one or the other
+for a container, not both.
+
+The build's own image archive and air-gap bundle are not shown for a stack
+build: the vLLM image is in the package. (The bundle is still available from
+the API and carries `llm-stack/` next to the vLLM image.)
 
 ## Strict Air-Gap Mode
 

@@ -1953,10 +1953,14 @@ def _stack_kit(build_id: str, state) -> dict:
             router_models=routers, metadata=metadata, webui_port=recipe["webui_port"])
         files.append({"name": stack_kit.SETUP, "kind": "script", "size": len(setup.encode()),
                       "url": f"{base}/{stack_kit.SETUP}", "_text": setup})
+        for name, text in stack_kit.helper_scripts().items():
+            files.append({"name": name, "kind": "script", "size": len(text.encode()), "url": f"{base}/{name}",
+                          "_text": text})
         guide = stack_kit.install_guide(
             stack_name=recipe["name"], runtime=recipe["runtime"], webui_port=recipe["webui_port"],
-            models=[m["alias"] for m in recipe["models"]],
-            total_gb=sum(int(f.get("size") or 0) for f in files) / 1e9)
+            models=[m["alias"] for m in recipe["models"]], components=recipe["components"],
+            total_gb=sum(int(f.get("size") or 0) for f in files) / 1e9,
+            largest_gb=max((int(f.get("size") or 0) for f in files), default=0) / 1e9)
         # First in the list: the one file to read before anything else.
         files.insert(0, {"name": stack_kit.INSTALL, "kind": "script", "size": len(guide.encode()),
                          "url": f"{base}/{stack_kit.INSTALL}", "_text": guide})
@@ -1965,6 +1969,7 @@ def _stack_kit(build_id: str, state) -> dict:
         return {"build_id": build.id, "image": image_ref, "image_split": split["state"],
                 "image_split_progress": split.get("progress"), "images": images, "models": models,
                 "files": files, "ready": ready, "total_bytes": sum(int(f.get("size") or 0) for f in files),
+                "largest_bytes": max((int(f.get("size") or 0) for f in files), default=0),
                 "build_ready": build.status == "ready",
                 "next_step": "sudo bash setup.sh"}
 

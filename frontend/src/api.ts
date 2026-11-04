@@ -1351,5 +1351,7 @@ export interface StackKit {
   ready: boolean;
   build_ready: boolean;
   total_bytes: number;
+  /** The largest single file: every file must fit a file server's upload limit. */
+  largest_bytes: number;
   next_step: string;
 }

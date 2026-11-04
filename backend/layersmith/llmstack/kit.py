@@ -234,6 +234,10 @@ SETUP_TEMPLATE = r"""#!/usr/bin/env bash
 #   bash setup.sh --dir ~/llmstack           rootless Podman (as your own user)
 #   bash setup.sh --no-start                 prepare only; start later with llmstack up
 #   sudo bash setup.sh --no-firewall         do not load the air-gap firewall (it is loaded by default)
+#   bash setup.sh --join-only                only put the parts back together: image .tar files here,
+#                                            models into --models-dir (what join-all.sh runs)
+#   bash setup.sh --load-only                only restore and load the images into the runtime
+#                                            (what load-images.sh runs)
 #
 # In order, skipping what is already done (safe to run again, also for an update):
 #   1. checks the host: container runtime, NVIDIA driver and CDI, free space
@@ -269,7 +273,7 @@ METADATA=(
 )
 
 if [ "$(id -u)" = 0 ]; then dir=/opt/llmstack; else dir=$HOME/llmstack; fi
-models_dir="" start=1 remove_parts=0 firewall=1
+models_dir="" start=1 remove_parts=0 firewall=1 mode=all
 kit=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -280,6 +284,8 @@ while [ $# -gt 0 ]; do
     --firewall) firewall=1 ;;
     --no-firewall) firewall=0 ;;
     --remove-parts) remove_parts=1 ;;
+    --join-only) mode="join" ;;
+    --load-only) mode="load" ;;
     -h|--help) sed -n '2,/^$/s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; exit 0 ;;
     *) echo "Unknown option: $1 (try --help)" >&2; exit 1 ;;
   esac
@@ -294,6 +300,7 @@ fail() { echo "ERROR: $*" >&2; exit "${2:-1}"; }
 
 # ------------------------------------------------------------------ 1. host
 step "Checking the host"
+if [ "$mode" != join ]; then
 command -v "$RUNTIME" >/dev/null 2>&1 || fail "$RUNTIME is not installed (choose another with --runtime)"
 if [ "$RUNTIME" = podman ]; then
   version=$(podman version --format '{{.Client.Version}}' 2>/dev/null)
@@ -303,6 +310,8 @@ else
   docker compose version >/dev/null 2>&1 || fail "the Docker Compose plugin is missing"
   docker info 2>/dev/null | grep -qi 'nvidia' || echo "WARNING: Docker does not list the nvidia runtime; install the NVIDIA Container Toolkit (nvidia-ctk runtime configure --runtime=docker)"
 fi
+fi
+if [ "$mode" = all ]; then
 if command -v nvidia-smi >/dev/null 2>&1; then
   nvidia-smi --query-gpu=index,name,memory.total,driver_version --format=csv,noheader | sed 's/^/  GPU /'
 else
@@ -318,16 +327,25 @@ if [ "$RUNTIME" = podman ]; then
     fi
   fi
 fi
+fi
+if [ "$mode" != load ]; then
 need=0
 for row in "${MODELS[@]}"; do IFS='|' read -r _ _ _ bytes <<<"$row"; need=$((need + bytes)); done
 mkdir -p "$models_dir" 2>/dev/null || fail "cannot create $models_dir (run as root, or use --dir/--models-dir)"
 free=$(( $(df -Pk "$models_dir" | awk 'NR==2 {print $4}') * 1024 ))
 [ "$free" -gt "$need" ] || fail "$models_dir has $((free / 1000000000)) GB free; the models need $((need / 1000000000)) GB"
+fi
 
 # ---------------------------------------------------------------- 2. images
-step "Restoring and loading images"
+if [ "$mode" = join ]; then step "Restoring images (sha256 per part and per archive)"; else step "Restoring and loading images"; fi
 for row in "${IMAGES[@]}"; do
   IFS='|' read -r script archive ref expected <<<"$row"
+  if [ "$mode" = join ]; then
+    [ -f "$script" ] || fail "$script is missing from the kit" 2
+    args=(); [ "$remove_parts" = 1 ] && args+=(--remove-parts)
+    bash "$script" "${args[@]}" || fail "$archive could not be restored" 2
+    echo "  $archive restored and verified"; continue
+  fi
   have=$($RUNTIME image inspect --format '{{.Id}}' "$ref" 2>/dev/null)
   if [ -n "$have" ] && { [ "$expected" = - ] || [ "${have#sha256:}" = "${expected#sha256:}" ]; }; then
     echo "  $ref is already loaded"; continue
@@ -349,6 +367,10 @@ for row in "${IMAGES[@]}"; do
   echo "  $ref loaded and verified"
 done
 
+if [ "$mode" = load ]; then
+  echo; echo "Every image is loaded and verified. Install and start the stack with: sudo bash setup.sh"; exit 0
+fi
+
 # ---------------------------------------------------------------- 3. models
 step "Installing models into $models_dir"
 for row in "${MODELS[@]}"; do
@@ -367,6 +389,11 @@ for row in "${METADATA[@]}"; do
 done
 
 # ----------------------------------------------------------------- 4. files
+if [ "$mode" = join ]; then
+  echo; echo "Everything is back together: image archives (*.tar) in $kit, models in $models_dir."
+  echo "Next: bash load-images.sh (load the images), then sudo bash setup.sh (install and start)."; exit 0
+fi
+
 step "Stack files in $dir"
 mkdir -p "$dir" || fail "cannot create $dir"
 staging=$(mktemp -d "$dir/.setup.XXXXXX") || fail "cannot write to $dir"
@@ -426,46 +453,139 @@ echo "Guide: $dir/INSTALL.md"
 """
 
 
+JOIN_ALL = "join-all.sh"
+LOAD_IMAGES = "load-images.sh"
+
+
+def helper_scripts() -> dict[str, str]:
+    """join-all.sh and load-images.sh: one step of setup.sh each, for doing it by hand."""
+    head = "#!/usr/bin/env bash\n# {name} - generated by LayerSmith {version}\n#\n{body}#\n# Options are passed on to setup.sh (bash setup.sh --help).\n\n"
+    join = ("# Puts every part of this kit back together and checks it (sha256 per part and per file):\n"
+            "#   the images become one .tar each, here in this folder;\n"
+            "#   the models are installed into /opt/llmstack/models (--models-dir DIR for another place).\n"
+            "# Needs only bash and coreutils; no container runtime.\n#\n"
+            "#   bash join-all.sh\n#   bash join-all.sh --models-dir /data/models --remove-parts\n")
+    load = ("# Loads every image of the stack into Podman (--runtime docker for Docker) and checks each\n"
+            "# has the image ID LayerSmith recorded. Restores the image .tar files first if needed.\n#\n"
+            "#   sudo bash load-images.sh\n#   bash load-images.sh            rootless Podman, as your own user\n")
+    tail = 'exec bash "$(dirname "${{BASH_SOURCE[0]}}")/setup.sh" {flag} "$@"\n'
+    return {
+        JOIN_ALL: head.format(name=JOIN_ALL, version=config.VERSION, body=join) + tail.format(flag="--join-only"),
+        LOAD_IMAGES: head.format(name=LOAD_IMAGES, version=config.VERSION, body=load) + tail.format(flag="--load-only"),
+    }
+
+
 INSTALL = "INSTALL.md"
 
 
-def install_guide(*, stack_name: str, runtime: str, webui_port: int, models: list[str], total_gb: float) -> str:
+def install_guide(*, stack_name: str, runtime: str, webui_port: int, models: list[str], total_gb: float,
+                  components: list[str] | None = None, largest_gb: float | None = None) -> str:
     """INSTALL.md: the short guide that travels next to setup.sh into the air-gapped network."""
+    components = components or []
     runtime_line = ("Podman 5 or newer (rootful: run setup.sh with sudo)" if runtime == "podman"
                     else "Docker with the Compose plugin")
+    rt = "podman" if runtime == "podman" else "docker"
     model_list = ", ".join(models) if models else "none"
+    largest = f" The largest file is {largest_gb:.2f} GB." if largest_gb else ""
+    services = [
+        ("router", "vLLM Semantic Router: picks the model for each request", "`config/router/` (written by sync from `routing-policy.yaml`)"),
+        ("envoy", "Envoy: the OpenAI-compatible endpoint in front of the router", "`config/envoy/envoy.yaml`"),
+        ("sync", "keeps the router's configuration in step with the running models", "`routing-policy.yaml`, `stack.yaml`"),
+        ("open-webui", "Open WebUI, the chat page", "`compose/open-webui.yaml` / `quadlet/" + stack_name + "-open-webui.container` (environment), `.env` (port)"),
+    ]
+    services += [(f"vllm-{m}", f"vLLM serving the `{m}` model", f"`config/models/{m}.env`") for m in models]
+    optional = {"prometheus": ("Prometheus: metrics", "`config/prometheus/prometheus.yml`"),
+                "grafana": ("Grafana: dashboards", "`config/grafana/`, password in `secrets/grafana.env`"),
+                "dcgm-exporter": ("NVIDIA DCGM exporter: GPU metrics", "`config/dcgm/llmstack.csv`")}
+    services += [(name, *optional[name]) for name in ("prometheus", "grafana", "dcgm-exporter") if name in components]
+    table = "\n".join(f"| `{name}` | {what} | {where} |" for name, what, where in services)
     return f"""# Installing the LLM stack `{stack_name}` on an air-gapped server
 
-Everything needed is in this folder: no internet is needed or used.
-Models: {model_list}. Size of the kit: about {total_gb:.0f} GB.
+**This folder is everything the air-gapped environment needs**: every container image, every model,
+the configuration and the scripts. No internet is needed or used.
+Models: {model_list}. Size: about {total_gb:.0f} GB. Every file is under 1 GB, so it fits upload limits
+of file servers.{largest}
+
+## What is in this folder
+
+| Files | What they are |
+|---|---|
+| `*.part-NNN` | the pieces of the images and models (put back together by the scripts) |
+| `*.sha256` | checksums: every piece and every result is checked |
+| `assemble-*.sh`, `install-*.sh` | put one image / one model back together |
+| `join-all.sh` | puts **all** pieces back together |
+| `load-images.sh` | loads **all** images into {rt} |
+| `setup.sh` | does everything: join, load, install, firewall, start |
+| `llmstack-files.tar` | the configuration: one compose file and one Quadlet unit per container, config files |
+
+One container per service: {", ".join(f"`{n}`" for n, _, _ in services)}.
 
 ## 1. Before you start
 
-On the GPU server you need:
+On the server you need:
 
 - {runtime_line}
 - the NVIDIA driver and the NVIDIA Container Toolkit
 - `nftables` (the `nft` command), for the firewall
 - free disk space: about twice the size of this folder
 
-## 2. Copy and install
+## 2. Install (one command)
 
-Copy this whole folder to the server (USB disk, scp from the transfer host, ...), then:
+Copy this whole folder to the server, then:
 
 ```bash
 cd <this folder>
 sudo bash setup.sh
 ```
 
-That is all. setup.sh checks every file, loads the images, installs the models into `/opt/llmstack`,
-loads the firewall and starts the stack. It is safe to run again (also for an update).
+setup.sh checks every file, loads the images, installs the models and the configuration into
+`/opt/llmstack`, loads the firewall and starts the stack. The containers run all the time and come
+back by themselves after a reboot. It is safe to run again (also for an update).
 
-## 3. Check the firewall settings it chose
+### Or step by step
 
-The stack may talk to your internal network but **never to the internet**. During setup you are shown
-which networks count as internal. If nothing was set, setup.sh proposes them (the private ranges
-10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fd00::/8, this server's own subnets, and its DNS servers)
-and writes them to `/opt/llmstack/.env`:
+```bash
+bash join-all.sh            # put all pieces back together and check them
+sudo bash load-images.sh    # load all images into {rt}
+sudo bash setup.sh          # install the configuration and start (skips what is already done)
+```
+
+## 3. Start, stop, look
+
+```bash
+llmstack up                 # start everything
+llmstack down               # stop everything (data, chats and models stay)
+llmstack status             # what runs, which models are ready
+llmstack logs open-webui    # the log of one container
+```
+
+## 4. Change the configuration of a container
+
+Everything is a plain file in `/opt/llmstack` that you can edit. After an edit, apply it with
+`llmstack restart <service>` (or `llmstack restart all`).
+
+| Service | What it is | Where its settings are |
+|---|---|---|
+{table}
+
+Ports and paths for all containers are in `/opt/llmstack/.env`.
+
+The containers are started by systemd through the Quadlet units (`quadlet/`): that needs no
+extra tools and keeps them running. If you prefer compose: every container also has its own file
+in `/opt/llmstack/compose/`, for example
+
+```bash
+cd /opt/llmstack/compose
+{rt} compose -f prometheus.yaml up -d
+```
+
+{"(`podman compose` needs `podman-compose` or `docker-compose` installed; enable `podman-restart.service` so they come back after a reboot.) " if rt == "podman" else ""}Use either the Quadlet units (`llmstack up`) or the compose files for a container, not both.
+
+## 5. Check the firewall settings it chose
+
+The stack may talk to your internal network but **never to the internet**. If nothing was set,
+setup.sh proposes the internal networks (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fd00::/8, this
+server's own subnets, its DNS servers) and writes them to `/opt/llmstack/.env`:
 
 ```
 AIRGAP_INTERNAL_CIDRS=...   internal networks the stack may reach
@@ -475,28 +595,27 @@ AIRGAP_DNS_SERVERS=...      your internal DNS servers
 
 If your internal network uses other addresses, edit those lines and run `sudo llmstack firewall apply`.
 
-## 4. Open the web UI
+## 6. Open the web UI
 
 From any internal machine, open `http://<server>:{webui_port}` in a browser.
-
 Log in with the admin account in `/opt/llmstack/secrets/webui.env` and change its password.
 
-## 5. Check that nothing gets out (optional, recommended)
+## 7. Check that nothing gets out (optional, recommended)
 
 ```bash
 sudo llmstack airgap-validate
 ```
 
-It tests the internal access, tries the internet from every container (must fail) and then watches the
-traffic for 10 minutes. The result is in `/opt/llmstack/airgap/reports/`. PASS means everything was tested
-and nothing got out; INCOMPLETE means a test could not run. To test the web UI from a workstation
-as well, see `/opt/llmstack/README.md`.
+It tests the internal access, tries the internet from every container (must fail) and watches the
+traffic for 10 minutes. The report is in `/opt/llmstack/airgap/reports/`. PASS means everything was
+tested and nothing got out; INCOMPLETE means a test could not run.
 
 ## If something is wrong
 
 | Problem | What to do |
 |---|---|
 | A model does not start | `llmstack status`, then `llmstack logs vllm-<model>` |
+| An edit has no effect | `llmstack restart <service>` |
 | The web UI is not reachable from a workstation | add its network to `AIRGAP_CLIENT_CIDRS` in `.env`, then `sudo llmstack firewall apply` |
 | An internal service is blocked | add its network to `AIRGAP_INTERNAL_CIDRS`, then `sudo llmstack firewall apply` |
 | `nft` is not installed | install `nftables`, or run `sudo bash setup.sh --no-firewall` (no network restriction) |

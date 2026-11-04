@@ -9,7 +9,7 @@ import { GpuKit } from "../components/GpuKit";
 import { AiMlPanel } from "../components/AiMl";
 import { OpenShiftPanel } from "../components/OpenShift";
 import { OpencodePanel } from "../components/Opencode";
-import { LlmStackPanel } from "../components/LlmStack";
+import { LlmStackPanel, StackPackageCard } from "../components/LlmStack";
 import { AirgapValidationPanel } from "../components/Airgap";
 import { BuildDownloadLinks, CopyLink } from "../components/DownloadLinks";
 
@@ -129,6 +129,7 @@ export default function BuildDetail() {
 
   if (error) return <Banner>{error}</Banner>;
   if (!build) return <p className="dim">Loading…</p>;
+  const isStack = Boolean(build.aiml?.recipe?.stack);
 
   const running = isActive(build.status);
   const shown = lines.length ? lines : (build.log ?? "").split("\n");
@@ -163,6 +164,8 @@ export default function BuildDetail() {
       {build.error && <Banner>{build.error}</Banner>}
       {actionError && <Banner>{actionError}</Banner>}
 
+      {isStack && <StackPackageCard buildId={build.id} />}
+
       <div className="grid two">
         <Card title="Image">
           <table className="table">
@@ -184,7 +187,13 @@ export default function BuildDetail() {
             </tbody>
           </table>
 
-          {build.status === "ready" && (
+          {build.status === "ready" && isStack && (
+            <p className="faint" style={{ marginTop: "1rem" }}>
+              This image is part of the <a href="#airgap-package">air-gap package</a> at the top, already split
+              into files under 1 GB, together with every other image and model of the stack.
+            </p>
+          )}
+          {build.status === "ready" && !isStack && (
             <div className="grid two" style={{ marginTop: "1rem" }}>
               <div id="image-archive">
                 <h3>Image archive{build.has_export ? ` – ${formatDecimalBytes(build.export_size)}` : ""}</h3>
@@ -226,7 +235,7 @@ export default function BuildDetail() {
               </div>
             </div>
           )}
-          {build.status === "ready" && build.has_export && <SplitFiles buildId={build.id} split={split} />}
+          {build.status === "ready" && build.has_export && !isStack && <SplitFiles buildId={build.id} split={split} />}
           {build.export_sha256 && (
             <p className="faint mono" style={{ wordBreak: "break-all", marginTop: "0.6rem" }}>
               sha256:{build.export_sha256}
