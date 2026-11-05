@@ -9,6 +9,7 @@ dependencies = [
     "uvicorn[standard]>=0.30",
     "sqlalchemy>=2.0",
     "python-multipart>=0.0.9",
+    "jinja2>=3.1",
 ]
 
 [project.optional-dependencies]
@@ -28,6 +29,8 @@ include = ["layersmith*"]
 "layersmith.openshift" = ["assets/**/*", "host/*"]
 "layersmith.opencode" = ["assets/**/*"]
 "layersmith.llmstack" = ["assets/**/*"]
+"layersmith.airgap" = ["assets/*"]
+"layersmith.airgap.profile" = ["ansible/**/*"]
 "layersmith.gpu_benchmark" = ["runtime/*.py", "runtime/**/*.py", "runtime/tui/*.tcss", "runtime/bin/*", "runtime/scripts/*"]
 
 [tool.pytest.ini_options]

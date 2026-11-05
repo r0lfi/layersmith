@@ -1,0 +1,121 @@
+---
+# layersmith_airgap: AIRGAP-STRICT host firewall, logging, documentation and test.
+# Order: validate (controller) -> render to staging -> back up -> load -> rollback timer armed ->
+# new SSH connection must work -> confirm (timer stopped) -> test -> test after reload/reboot.
+
+- name: Policy | merge with the defaults
+  ansible.builtin.set_fact:
+    lsag_raw: "{{ layersmith_airgap_defaults | combine(layersmith_airgap | default({}), recursive=True) }}"
+    lsag_state_dir: "{{ layersmith_airgap_state_dir }}"
+    lsag_etc_dir: "{{ layersmith_airgap_etc_dir }}"
+    lsag_admin_source: "{{ (ansible_env.SSH_CLIENT | default('')).split(' ') | first }}"
+  tags: [always]
+
+- name: Policy | validate on the controller (nothing is changed on a refused policy)
+  tags: [always]
+  delegate_to: localhost
+  become: false
+  block:
+    - name: Policy | write it for the validator
+      check_mode: false
+      ansible.builtin.tempfile:
+        suffix: .json
+      register: lsag_tmp
+      changed_when: false
+    - name: Policy | copy
+      check_mode: false
+      ansible.builtin.copy:
+        content: "{{ lsag_raw | to_json }}"
+        dest: "{{ lsag_tmp.path }}"
+        mode: "0600"
+      changed_when: false
+    - name: Policy | validate
+      check_mode: false
+      ansible.builtin.command:
+        argv: "{{ ['python3', role_path ~ '/files/validate_policy.py', '--emit', lsag_tmp.path]
+                  + ([] if (layersmith_airgap_skip_admin_check | bool) or not lsag_admin_source
+                     else ['--admin-source', lsag_admin_source]) }}"
+      register: lsag_validated
+      changed_when: false
+  always:
+    - name: Policy | remove the temporary file
+      check_mode: false
+      ansible.builtin.file:
+        path: "{{ lsag_tmp.path }}"
+        state: absent
+      changed_when: false
+      when: lsag_tmp.path is defined
+
+- name: Policy | normalized
+  ansible.builtin.set_fact:
+    lsag: "{{ lsag_validated.stdout | from_json }}"
+    lsag_stamp: "{{ lookup('pipe', 'date -u +%Y%m%dT%H%M%SZ') }}"
+  tags: [always]
+
+- name: Policy | warnings
+  ansible.builtin.debug:
+    msg: "{{ lsag_validated.stderr_lines }}"
+  when: lsag_validated.stderr_lines | length > 0
+  tags: [always]
+
+- name: Host | directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ lsag_etc_dir }}", mode: "0755"}
+    - {path: "{{ lsag_etc_dir }}/docs", mode: "0755"}
+    - {path: "{{ lsag_state_dir }}", mode: "0700"}
+    - {path: "{{ lsag_state_dir }}/backups", mode: "0700"}
+    - {path: "{{ lsag_state_dir }}/reports", mode: "0700"}
+    - {path: "{{ lsag_state_dir }}/staging", mode: "0700"}
+  tags: [apply, test]
+
+- name: Host | scripts
+  ansible.builtin.copy:
+    src: "{{ item.src }}"
+    dest: "/usr/local/sbin/{{ item.dest }}"
+    mode: "0755"
+  loop:
+    - {src: airgap-test.sh, dest: layersmith-airgap-test}
+    - {src: layersmith-airgap-rollback, dest: layersmith-airgap-rollback}
+  tags: [apply, test]
+
+- name: Host | the normalized policy (what the tests and documents describe)
+  ansible.builtin.copy:
+    content: "{{ lsag | to_nice_json }}\n"
+    dest: "{{ lsag_etc_dir }}/airgap-policy.json"
+    mode: "0644"
+  tags: [apply, test]
+
+- name: Host | test configuration and documentation
+  ansible.builtin.template:
+    src: "{{ item.src }}"
+    dest: "{{ item.dest }}"
+    mode: "0644"
+  loop:
+    - {src: airgap-test.conf.j2, dest: "{{ lsag_etc_dir }}/airgap-test.conf"}
+    - {src: docs/NETWORK-POLICY.md.j2, dest: "{{ lsag_etc_dir }}/docs/NETWORK-POLICY.md"}
+    - {src: docs/FIREWALL-RULES.md.j2, dest: "{{ lsag_etc_dir }}/docs/FIREWALL-RULES.md"}
+    - {src: docs/SECURITY.md.j2, dest: "{{ lsag_etc_dir }}/docs/SECURITY.md"}
+  tags: [apply, test]
+
+- name: Firewall | firewalld
+  ansible.builtin.include_tasks: firewalld.yml
+  when: lsag.backend == 'firewalld'
+  tags: [apply]
+
+- name: Firewall | nftables
+  ansible.builtin.include_tasks: nftables.yml
+  when: lsag.backend == 'nftables'
+  tags: [apply]
+
+- name: Logging
+  ansible.builtin.include_tasks: logging.yml
+  tags: [apply, logging]
+
+- name: Test
+  ansible.builtin.include_tasks: test.yml
+  when: not ansible_check_mode
+  tags: [apply, test]

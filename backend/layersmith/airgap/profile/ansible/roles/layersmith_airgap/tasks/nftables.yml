@@ -1,0 +1,84 @@
+---
+- name: nftables | firewalld must not be running (one firewall manager only)
+  check_mode: false
+  ansible.builtin.command: systemctl is-active firewalld
+  register: lsag_nft_fwd
+  changed_when: false
+  failed_when: lsag_nft_fwd.stdout == 'active'
+
+- name: nftables | render (staging)
+  ansible.builtin.template:
+    src: nftables/layersmith-airgap.nft.j2
+    dest: "{{ lsag_state_dir }}/staging/layersmith-airgap.nft"
+    mode: "0600"
+
+- name: nftables | check the ruleset without loading it
+  ansible.builtin.command: nft -c -f {{ lsag_state_dir }}/staging/layersmith-airgap.nft
+  changed_when: false
+
+- name: nftables | what is loaded now
+  check_mode: false
+  ansible.builtin.shell: |
+    cmp -s {{ lsag_state_dir }}/staging/layersmith-airgap.nft /etc/nftables/layersmith-airgap.nft || echo file
+    nft list table inet layersmith_airgap >/dev/null 2>&1 || echo runtime
+    grep -q 'include "/etc/nftables/layersmith-airgap.nft"' /etc/sysconfig/nftables.conf || echo include
+    systemctl is-enabled -q nftables || echo service
+    true
+  register: lsag_nft_diff
+  changed_when: false
+
+- name: nftables | would change (check mode)
+  ansible.builtin.debug:
+    msg: "{{ lsag_nft_diff.stdout_lines if lsag_nft_diff.stdout_lines else 'nothing: the policy is loaded as rendered' }}"
+  when: ansible_check_mode
+
+- name: nftables | apply
+  when: lsag_nft_diff.stdout_lines | length > 0 and not ansible_check_mode
+  block:
+    - name: nftables | back up the managed files
+      ansible.builtin.shell: |
+        cd / && tar -cpf {{ lsag_state_dir }}/backups/nftables-{{ lsag_stamp }}.tar \
+          $(ls etc/nftables/layersmith-airgap.nft etc/sysconfig/nftables.conf 2>/dev/null)
+      changed_when: true
+    - name: nftables | install
+      ansible.builtin.copy:
+        src: "{{ lsag_state_dir }}/staging/layersmith-airgap.nft"
+        dest: /etc/nftables/layersmith-airgap.nft
+        remote_src: true
+        mode: "0600"
+    - name: nftables | load at boot
+      ansible.builtin.lineinfile:
+        path: /etc/sysconfig/nftables.conf
+        line: 'include "/etc/nftables/layersmith-airgap.nft"'
+        create: true
+        mode: "0600"
+    - name: nftables | arm the rollback
+      ansible.builtin.shell: |
+        systemctl stop layersmith-airgap-rollback.timer 2>/dev/null || true
+        systemctl reset-failed layersmith-airgap-rollback.timer layersmith-airgap-rollback.service 2>/dev/null || true
+        systemd-run --unit=layersmith-airgap-rollback --on-active={{ lsag.rollback_minutes }}m \
+          /usr/local/sbin/layersmith-airgap-rollback {{ lsag_state_dir }}/backups/nftables-{{ lsag_stamp }}.tar
+      changed_when: true
+    - name: nftables | load
+      ansible.builtin.command: nft -f /etc/nftables/layersmith-airgap.nft
+      changed_when: true
+    - name: nftables | enable at boot
+      ansible.builtin.systemd:
+        name: nftables
+        enabled: true
+    - name: nftables | a NEW connection from the controller must still work
+      ansible.builtin.meta: reset_connection
+    - name: nftables | reconnect
+      ansible.builtin.wait_for_connection:
+        timeout: 60
+    - name: nftables | confirm
+      ansible.builtin.command: systemctl stop layersmith-airgap-rollback.timer
+      changed_when: true
+  rescue:
+    - name: nftables | roll back now
+      ansible.builtin.command: /usr/local/sbin/layersmith-airgap-rollback {{ lsag_state_dir }}/backups/nftables-{{ lsag_stamp }}.tar
+      ignore_errors: true
+      changed_when: true
+    - name: nftables | failed
+      ansible.builtin.fail:
+        msg: The policy was not applied; the previous configuration was restored.

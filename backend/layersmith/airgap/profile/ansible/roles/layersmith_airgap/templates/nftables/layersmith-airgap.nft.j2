@@ -1,0 +1,58 @@
+{% import 'macros.j2' as m with context %}
+{% set p = lsag %}
+{% set units = {'s': 'second', 'm': 'minute', 'h': 'hour', 'd': 'day'} %}
+{% set rate = p.log_rate.split('/')[0] ~ '/' ~ units[p.log_rate.split('/')[1]] %}
+{% set level = {'warning': 'warn', 'error': 'err'}.get(p.log_level, p.log_level) %}
+{% set verdict = 'reject with icmpx admin-prohibited' if p.egress_action == 'reject' else 'drop' %}
+{% macro nft_rules(e, seg, src_list) -%}
+{% set proto = e.protocol %}
+{% for dest in e.destination %}
+{% set f = 'ip6' if ':' in dest else 'ip' %}
+{% if not ((proto == 'icmp' and f == 'ip6') or (proto == 'ipv6-icmp' and f == 'ip')) %}
+{% for src in (src_list if src_list else ['']) if (not src) or (('ip6' if ':' in src else 'ip') == f) %}
+        {{ f }} {% if src %}saddr {{ src }} {{ f }} {% endif %}daddr {{ dest }} {% if proto in ['tcp', 'udp', 'sctp'] %}{{ proto }} dport { {{ e.ports | join(', ') }} } {% elif proto in ['icmp', 'ipv6-icmp'] %}meta l4proto {{ proto }} {% endif %}{% if p.log_accepted %}log prefix "{{ p.log_prefix }}-ACCEPT rid:{{ e.id }} seg:{{ seg }} " level info {% endif %}accept comment "{{ e.id }}"
+{% endfor %}
+{% endif %}
+{% endfor %}
+{%- endmacro %}
+#!/usr/sbin/nft -f
+# LayerSmith {{ p.profile }} {{ p.deployment }} (backend nftables): managed file, changes are overwritten.
+# Source: airgap-policy.yml. Loaded at boot through /etc/sysconfig/nftables.conf (nftables.service).
+# One table of its own, replaced atomically on every load. Docker/Podman tables cannot accept what
+# this table drops: a drop in any base chain on a hook is final.
+table inet layersmith_airgap
+delete table inet layersmith_airgap
+table inet layersmith_airgap {
+    chain output {
+        type filter hook output priority filter - 10; policy accept;
+        oif "lo" accept
+        ct state established,related accept
+        # LS-H-BASE: IPv6 link-local and neighbour discovery
+        ip6 daddr { fe80::/10, ff02::/16 } accept
+        icmpv6 type { nd-neighbor-solicit, nd-neighbor-advert, nd-router-solicit } accept
+{% if p.allow_dhcp %}
+        udp sport 68 udp dport 67 accept comment "LS-H-DHCP"
+{% endif %}
+{% for net in p._container_subnets %}
+        {{ 'ip6' if ':' in net else 'ip' }} daddr {{ net }} accept comment "LS-H-CTR"
+{% endfor %}
+{% for e in p._egress_rules if 'host' in e['from'] %}
+        # {{ e.id }}: {{ e.purpose }}
+{{ nft_rules(e, 'host', []) }}{% endfor %}
+        limit rate {{ rate }} log prefix "{{ m.prefix(p, 'LS-H-DENY', 'host') }}" level {{ level }}
+        counter {{ verdict }} comment "LS-H-DENY"
+    }
+
+    chain forward {
+        type filter hook forward priority filter - 10; policy accept;
+        ct state established,related accept
+{% for e in p._egress_rules if 'containers' in e['from'] %}
+        # {{ e.id }}: {{ e.purpose }}
+{{ nft_rules(e, 'containers', e.source) }}{% endfor %}
+{% for e in p.ingress if e.to == 'containers' %}
+        # {{ e.id }} (inbound): {{ e.purpose }}
+{{ nft_rules(e, 'ingress', e.sources) }}{% endfor %}
+        limit rate {{ rate }} log prefix "{{ m.prefix(p, 'LS-F-DENY', 'forward') }}" level {{ level }}
+        counter {{ verdict }} comment "LS-F-DENY"
+    }
+}

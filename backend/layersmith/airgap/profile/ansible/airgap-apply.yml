@@ -1,0 +1,18 @@
+---
+# LayerSmith AIRGAP-STRICT: apply the network policy (airgap-policy.yml) to the target hosts.
+#
+#   ansible-playbook -i inventory.ini airgap-apply.yml                 # validate, apply, confirm, test
+#   ansible-playbook -i inventory.ini airgap-apply.yml --check --diff  # what would change
+#   ansible-playbook -i inventory.ini airgap-apply.yml --tags test     # test only
+#   ansible-playbook -i inventory.ini airgap-apply.yml -e layersmith_airgap_test_after_reboot=true
+#   ansible-playbook -i localhost, -c local airgap-apply.yml           # on the host itself
+#
+# Reports are fetched to ./reports/<host>/.
+- name: LayerSmith AIRGAP-STRICT network policy
+  hosts: "{{ airgap_hosts | default('airgap') }}"
+  become: true
+  gather_facts: true
+  vars_files:
+    - airgap-policy.yml
+  roles:
+    - layersmith_airgap

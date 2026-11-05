@@ -1,0 +1,54 @@
+---
+- name: logging | persistent journal (the evidence survives a reboot)
+  ansible.builtin.file:
+    path: /var/log/journal
+    state: directory
+    mode: "2755"
+  register: lsag_journal
+- name: logging | journald picks up the persistent directory
+  ansible.builtin.command: journalctl --flush
+  when: lsag_journal.changed
+  changed_when: true
+
+- name: logging | rsyslog present?
+  check_mode: false
+  ansible.builtin.command: systemctl is-enabled rsyslog
+  register: lsag_rsyslog
+  changed_when: false
+  failed_when: false
+
+- name: logging | file and forwarding through rsyslog
+  when: lsag_rsyslog.rc == 0 and (lsag.log_file | length > 0)
+  block:
+    - name: logging | log directory
+      ansible.builtin.file:
+        path: "{{ lsag.log_file | dirname }}"
+        state: directory
+        mode: "0750"
+    - name: logging | rsyslog rule
+      ansible.builtin.template:
+        src: rsyslog.conf.j2
+        dest: /etc/rsyslog.d/60-layersmith-airgap.conf
+        mode: "0644"
+        validate: rsyslogd -N1 -f %s
+      register: lsag_rsyslog_conf
+    - name: logging | rotation
+      ansible.builtin.copy:
+        dest: /etc/logrotate.d/layersmith-airgap
+        mode: "0644"
+        content: |
+          {{ lsag.log_file }} {
+              weekly
+              rotate 26
+              compress
+              missingok
+              notifempty
+              postrotate
+                  /usr/bin/systemctl kill -s HUP rsyslog.service >/dev/null 2>&1 || true
+              endscript
+          }
+    - name: logging | restart rsyslog
+      ansible.builtin.systemd:
+        name: rsyslog
+        state: restarted
+      when: lsag_rsyslog_conf.changed

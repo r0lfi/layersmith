@@ -1,0 +1,20 @@
+{% import 'macros.j2' as m with context %}
+{% set p = lsag %}
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LayerSmith {{ p.profile }} {{ p.deployment }}: managed file, changes are overwritten. Source: airgap-policy.yml -->
+<policy target="{{ 'REJECT' if p.egress_action == 'reject' else 'DROP' }}" priority="-900">
+  <short>layersmith-airgap-forward</short>
+  <description>{{ p.profile }}: default deny for every new forwarded connection (rootful containers of every runtime, between networks, inbound after DNAT). Replies are accepted by firewalld before policies. The rest is logged with {{ p.log_prefix }}-{{ p._action }} rid:LS-F-DENY.</description>
+  <ingress-zone name="ANY"/>
+  <egress-zone name="ANY"/>
+{% for e in p._egress_rules if 'containers' in e['from'] %}
+  <!-- {{ e.id }}: {{ e.purpose }} -->
+  {{ m.entry_rules(p, e, 'containers', e.source) | trim }}
+{% endfor %}
+{% for e in p.ingress if e.to == 'containers' %}
+  <!-- {{ e.id }} (inbound): {{ e.purpose }} -->
+  {{ m.entry_rules(p, e, 'ingress', e.sources) | trim }}
+{% endfor %}
+  <!-- LS-F-DENY: everything else -->
+  {{ m.rich_deny(p, 'LS-F-DENY', 'forward') }}
+</policy>

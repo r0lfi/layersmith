@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Restore the firewall configuration saved before the last AIRGAP-STRICT change.
+#   layersmith-airgap-rollback BACKUP.tar   (run by the rollback timer, or by hand)
+# The backup holds /etc/firewalld (firewalld backend) or the managed nftables files.
+set -euo pipefail
+backup=${1:?usage: layersmith-airgap-rollback BACKUP.tar}
+[ -f "$backup" ] || { echo "no backup $backup" >&2; exit 1; }
+logger -t layersmith-airgap -p auth.warning "rolling back the AIRGAP-STRICT firewall policy from $backup"
+if tar -tf "$backup" | grep -q '^etc/firewalld/'; then
+    rm -rf /etc/firewalld.rollback-tmp
+    mv /etc/firewalld /etc/firewalld.rollback-tmp
+    if tar -xpf "$backup" -C / etc/firewalld; then
+        rm -rf /etc/firewalld.rollback-tmp
+    else
+        rm -rf /etc/firewalld; mv /etc/firewalld.rollback-tmp /etc/firewalld
+    fi
+    restorecon -R /etc/firewalld 2>/dev/null || true
+    systemctl restart firewalld
+else
+    rm -f /etc/nftables/layersmith-airgap.nft
+    tar -xpf "$backup" -C /
+    if [ -f /etc/nftables/layersmith-airgap.nft ]; then nft -f /etc/nftables/layersmith-airgap.nft
+    else nft delete table inet layersmith_airgap 2>/dev/null || true; fi
+fi
+logger -t layersmith-airgap -p auth.warning "AIRGAP-STRICT firewall policy rolled back"
+echo "rolled back from $backup"

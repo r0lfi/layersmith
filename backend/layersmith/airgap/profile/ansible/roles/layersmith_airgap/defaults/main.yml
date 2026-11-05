@@ -1,0 +1,15 @@
+---
+# Defaults of the AIRGAP-STRICT network policy: files/policy-defaults.json (shared with LayerSmith,
+# which renders the same templates). A deployment's own values go in `layersmith_airgap`
+# (airgap-policy.yml next to the playbook); they are merged over the defaults, lists replace lists.
+# Every field is described in NETWORK-POLICY.md and in the commented airgap-policy.yml.
+layersmith_airgap_defaults: "{{ lookup('ansible.builtin.file', role_path ~ '/files/policy-defaults.json') | from_json }}"
+
+# Where the role keeps its state on the target host.
+layersmith_airgap_state_dir: /var/lib/layersmith-airgap
+layersmith_airgap_etc_dir: /etc/layersmith-airgap
+# true: skip the check that the controller's own address is inside admin_networks.
+layersmith_airgap_skip_admin_check: false
+# reload / reboot: run the test again after a firewall reload and after a reboot.
+layersmith_airgap_test_after_reload: true
+layersmith_airgap_test_after_reboot: false

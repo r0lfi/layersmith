@@ -1,0 +1,66 @@
+---
+- name: test | run ({{ layersmith_airgap_phase | default('initial') }})
+  ansible.builtin.command: >-
+    /usr/local/sbin/layersmith-airgap-test --phase {{ layersmith_airgap_phase | default('initial') }}
+    --out {{ lsag_state_dir }}/reports/{{ lsag_stamp }}-{{ layersmith_airgap_phase | default('initial') }}
+  register: lsag_test
+  changed_when: false
+  failed_when: false
+
+- name: test | after a firewall reload
+  when: layersmith_airgap_test_after_reload | bool
+  block:
+    - name: test | reload
+      ansible.builtin.command: firewall-cmd --reload
+      when: lsag.backend == 'firewalld'
+      changed_when: false
+    - name: test | reload (nftables)
+      ansible.builtin.systemd:
+        name: nftables
+        state: reloaded
+      when: lsag.backend == 'nftables'
+    - name: test | run (after-reload)
+      ansible.builtin.command: >-
+        /usr/local/sbin/layersmith-airgap-test --phase after-reload --skip-startup
+        --out {{ lsag_state_dir }}/reports/{{ lsag_stamp }}-after-reload
+      register: lsag_test_reload
+      changed_when: false
+      failed_when: false
+
+- name: test | after a reboot
+  when: layersmith_airgap_test_after_reboot | bool
+  block:
+    - name: test | reboot
+      ansible.builtin.reboot:
+        reboot_timeout: 900
+    - name: test | run (after-reboot)
+      ansible.builtin.command: >-
+        /usr/local/sbin/layersmith-airgap-test --phase after-reboot
+        --out {{ lsag_state_dir }}/reports/{{ lsag_stamp }}-after-reboot
+      register: lsag_test_reboot
+      changed_when: false
+      failed_when: false
+
+- name: test | fetch the reports to the controller
+  ansible.builtin.fetch:
+    src: "{{ lsag_state_dir }}/reports/{{ lsag_stamp }}-{{ item }}/AIRGAP-TEST-REPORT.txt"
+    dest: "{{ layersmith_airgap_report_dir | default(playbook_dir ~ '/reports') }}/{{ inventory_hostname }}/{{ lsag_stamp }}-{{ item }}.txt"
+    flat: true
+  loop: "{{ ['initial'] + (['after-reload'] if layersmith_airgap_test_after_reload | bool else [])
+            + (['after-reboot'] if layersmith_airgap_test_after_reboot | bool else []) }}"
+  failed_when: false
+
+- name: test | result
+  ansible.builtin.debug:
+    msg: "{{ item.stdout_lines | select('match', '^RESULT') | list + item.stderr_lines | select('match', '^(RESULT|Report)') | list }}"
+  loop: "{{ [lsag_test, lsag_test_reload | default({}), lsag_test_reboot | default({})] | selectattr('rc', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.cmd | default([]) | join(' ') | regex_search('--phase [a-z-]+') }}"
+
+- name: test | AIRGAP-STRICT is not approved unless every test passes
+  ansible.builtin.fail:
+    msg: "airgap-test reported {{ item.rc }} (1 FAIL, 2 INCOMPLETE). See the reports fetched to the controller."
+  when: item.rc != 0
+  loop: "{{ [lsag_test, lsag_test_reload | default({}), lsag_test_reboot | default({})] | selectattr('rc', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.rc }}"

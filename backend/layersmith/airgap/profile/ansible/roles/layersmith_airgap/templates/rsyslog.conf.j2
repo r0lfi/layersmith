@@ -1,0 +1,12 @@
+{% set p = lsag %}
+# LayerSmith {{ p.profile }}: blocked (and, if enabled, accepted) packets from the host firewall.
+# Managed by the layersmith_airgap role. Kernel lines with the {{ p.log_prefix }}- prefix go to a
+# file of their own (for a Splunk Universal Forwarder){% if p.syslog_target %} and over TCP to {{ p.syslog_target }}{% endif %}.
+if ($syslogfacility-text == "kern" and $msg contains "{{ p.log_prefix }}-") then {
+    action(type="omfile" file="{{ p.log_file }}" fileCreateMode="0640")
+{% if p.syslog_target %}
+    action(type="omfwd" target="{{ p.syslog_target.rsplit(':', 1)[0] }}" port="{{ p.syslog_target.rsplit(':', 1)[1] }}" protocol="tcp"
+           queue.type="LinkedList" queue.filename="layersmith_airgap" queue.maxDiskSpace="256m"
+           queue.saveOnShutdown="on" action.resumeRetryCount="-1")
+{% endif %}
+}

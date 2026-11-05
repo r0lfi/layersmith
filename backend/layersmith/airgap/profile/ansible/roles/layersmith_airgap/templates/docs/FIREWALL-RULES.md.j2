@@ -1,0 +1,134 @@
+{% set p = lsag %}
+# Firewall rules: {{ p.deployment }}
+
+The host firewall of the {{ p.profile }} profile, generated from `airgap-policy.yml` by the
+`layersmith_airgap` Ansible role. It is idempotent: applying the same policy twice changes nothing.
+{% if p.backend == 'firewalld' %}
+
+## How it works (firewalld, nftables backend)
+
+Three firewalld **policies**, no zones of their own (the runtimes' zones, such as `trusted` for
+Podman's networks and `docker` for Docker's, stay as they are):
+
+| Policy | Traffic | Priority | Default |
+|---|---|---|---|
+| `layersmith-airgap-admin` | ANY → HOST: SSH from the admin networks, listed inbound services | -1000 | continue to the zones |
+| `layersmith-airgap-host-egress` | HOST → ANY: everything the host sends, including rootless containers | -900 | {{ p._action }}, logged |
+| `layersmith-airgap-forward` | ANY → ANY: every forwarded connection, rootful containers of every runtime | -900 | {{ p._action }}, logged |
+
+Negative priorities run **before** every zone, so a zone with target ACCEPT (`trusted`, `docker`)
+cannot accept what these policies deny. firewalld accepts replies (established, related) before any
+policy, so only new connections are judged. Docker's and Podman's own nftables/iptables tables cannot
+accept a packet either: a drop in any base chain on a hook is final.
+
+`NftablesCounters=yes` in `/etc/firewalld/firewalld.conf` adds a counter to every rule. The deny rule
+is the last rule of each policy (priority 32767): a log rule limited to {{ p.log_rate }}, then the
+{{ p.egress_action }} with its counter.
+
+Files: `/etc/firewalld/policies/layersmith-airgap-*.xml` (permanent configuration, loaded at every
+boot by `firewalld.service`).
+
+## The policies as loaded
+
+```xml
+{% include 'firewalld/layersmith-airgap-host-egress.xml.j2' %}
+```
+
+```xml
+{% include 'firewalld/layersmith-airgap-forward.xml.j2' %}
+```
+
+```xml
+{% include 'firewalld/layersmith-airgap-admin.xml.j2' %}
+```
+{% else %}
+
+## How it works (native nftables)
+
+One table `inet layersmith_airgap` (IPv4 and IPv6), output and forward chains at priority
+filter - 10, replaced atomically on every load. Use this backend only on hosts without firewalld:
+one firewall manager per host.
+
+File: `/etc/nftables/layersmith-airgap.nft`, included from `/etc/sysconfig/nftables.conf` and
+loaded at boot by `nftables.service`.
+
+```
+{% include 'nftables/layersmith-airgap.nft.j2' %}
+```
+{% endif %}
+
+## Check that it is active
+
+```bash
+{% if p.backend == 'firewalld' %}
+systemctl is-active firewalld && systemctl is-enabled firewalld
+firewall-cmd --get-policies | tr ' ' '\n' | grep layersmith-airgap
+firewall-cmd --info-policy=layersmith-airgap-host-egress
+# running = permanent (survives reload and reboot):
+diff <(firewall-cmd --info-policy=layersmith-airgap-host-egress) <(firewall-cmd --permanent --info-policy=layersmith-airgap-host-egress)
+# deny counters:
+nft list table inet firewalld | grep -A1 '{{ p.log_prefix }}-{{ p._action }}'
+{% else %}
+systemctl is-enabled nftables
+nft list table inet layersmith_airgap
+nft list table inet layersmith_airgap | grep -A1 '{{ p.log_prefix }}-{{ p._action }}'
+{% endif %}
+```
+
+## Logs
+
+| Where | What |
+|---|---|
+| journald (kernel) | `journalctl -k --grep '{{ p.log_prefix }}-'` |
+{% if p.log_file %}
+| `{{ p.log_file }}` | the same lines through rsyslog (`/etc/rsyslog.d/60-layersmith-airgap.conf`), rotated weekly; point the Splunk Universal Forwarder at it |
+{% endif %}
+{% if p.syslog_target %}
+| `{{ p.syslog_target }}` | forwarded by rsyslog over TCP, with a disk queue |
+{% endif %}
+
+A line looks like this:
+
+```
+Nov 05 11:27:19 host kernel: {{ p.log_prefix }}-{{ p._action }} rid:LS-F-DENY seg:forward IN=podman0 OUT=eth0 SRC=10.88.0.2 DST=1.1.1.1 LEN=60 PROTO=TCP SPT=46986 DPT=443 SYN
+```
+
+| Field | Meaning |
+|---|---|
+| timestamp, hostname | journald / syslog header |
+| `{{ p.log_prefix }}-{{ p._action }}` | the action taken: {{ p._action }}{% if p.log_accepted %} (`{{ p.log_prefix }}-ACCEPT` for accepted new connections){% endif %} |
+| `rid:` | rule ID: `LS-H-DENY` host egress, `LS-F-DENY` forwarded (rootful containers){% if p.log_accepted %}, or the allow rule's ID{% endif %} |
+| `seg:` | segment: host, forward |
+| `IN=` / `OUT=` | interfaces (podmanN, docker0, br-…: container networks) |
+| `SRC=` / `DST=` / `SPT=` / `DPT=` / `PROTO=` | addresses, ports, protocol |
+
+**Container:** for rootful containers `SRC=` is the container's address
+(`podman ps --format '{% raw %}{{.Names}} {{.Networks}}{% endraw %}'`, `podman inspect`). Rootless containers
+leave as the host: their lines carry the host's address and `seg:host`. **Process/PID:** the kernel
+log does not carry it; it cannot be identified reliably from the firewall.
+
+**Rate limiting:** at most {{ p.log_rate }} lines per deny rule. Under a flood, not every packet
+gets a line of its own, but the counter counts every one.
+
+## Rollback
+
+Every change is backed up first (`/var/lib/layersmith-airgap/backups/`). When the role loads a
+policy it arms `layersmith-airgap-rollback.timer` ({{ p.rollback_minutes }} min); only a new SSH
+connection from the controller confirms the change and stops it. By hand:
+
+```bash
+ls -t /var/lib/layersmith-airgap/backups/
+sudo layersmith-airgap-rollback /var/lib/layersmith-airgap/backups/<file>.tar
+cat /var/lib/layersmith-airgap/changes.log
+```
+
+## After a reboot
+
+`firewalld.service` (or `nftables.service`) loads the permanent rules at boot. Check with:
+
+```bash
+sudo layersmith-airgap-test --phase after-reboot
+```
+
+or `ansible-playbook airgap-apply.yml -e layersmith_airgap_test_after_reboot=true`, which reboots
+the host and tests again.

@@ -1,0 +1,24 @@
+{% import 'macros.j2' as m with context %}
+{% set p = lsag %}
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LayerSmith {{ p.profile }} {{ p.deployment }}: managed file, changes are overwritten. Source: airgap-policy.yml -->
+<policy target="CONTINUE" priority="-1000">
+  <short>layersmith-airgap-admin</short>
+  <description>{{ p.profile }}: administration from the admin networks and the allowed inbound services, accepted before any zone rule. Everything else inbound is left to the zones.</description>
+  <ingress-zone name="ANY"/>
+  <egress-zone name="HOST"/>
+{% for net in p.admin_networks %}
+{% for a in p.admin_ports %}
+  <!-- LS-I-ADMIN -->
+  <rule family="{{ m.fam(net) }}"><source address="{{ net }}"/><port port="{{ a.port }}" protocol="{{ a.protocol }}"/><accept/></rule>
+{% endfor %}
+{% endfor %}
+{% for e in p.ingress if e.to == 'host' %}
+  <!-- {{ e.id }}: {{ e.purpose }} -->
+{% for src in e.sources %}
+{% for port in e.ports %}
+  <rule family="{{ m.fam(src) }}"><source address="{{ src }}"/><port port="{{ port }}" protocol="{{ e.protocol }}"/><accept/></rule>
+{% endfor %}
+{% endfor %}
+{% endfor %}
+</policy>

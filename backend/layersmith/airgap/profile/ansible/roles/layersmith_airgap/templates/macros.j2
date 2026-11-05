@@ -1,0 +1,43 @@
+{#- Shared by every template: Ansible renders them on the target, LayerSmith for the bundle preview.
+    Plain Jinja only (no Ansible filters), so both produce the same text. `p` is the policy as
+    validate_policy.py --emit normalizes it (every field present, DNS/NTP rules in _egress_rules). -#}
+
+{%- macro fam(addr) -%}{{ 'ipv6' if ':' in addr else 'ipv4' }}{%- endmacro -%}
+
+{%- macro prefix(p, rid, seg) -%}{{ p.log_prefix }}-{{ p._action }} rid:{{ rid }} seg:{{ seg }} {% endmacro -%}
+
+{#- Accept (and, with log_accepted, log) one destination and port. -#}
+{%- macro rich_accept(p, rid, seg, dest, proto, port, src='') -%}
+<rule family="{{ fam(dest) }}">
+{%- if src %}<source address="{{ src }}"/>{% endif -%}
+<destination address="{{ dest }}"/>
+{%- if proto in ['tcp', 'udp', 'sctp'] %}<port port="{{ port }}" protocol="{{ proto }}"/>
+{%- elif proto in ['icmp', 'ipv6-icmp'] %}<protocol value="{{ proto }}"/>{% endif -%}
+{%- if p.log_accepted %}<log prefix="{{ p.log_prefix }}-ACCEPT rid:{{ rid }} seg:{{ seg }} " level="info"><limit value="{{ p.log_rate }}"/></log>{% endif -%}
+<accept/></rule>
+{%- endmacro -%}
+
+{#- Every rich rule of one allowlist entry. src_list: source addresses (forward), or empty. -#}
+{%- macro entry_rules(p, e, seg, src_list) -%}
+{%- set proto = e.protocol -%}
+{%- set ports = e.ports if proto in ['tcp', 'udp', 'sctp'] else [''] -%}
+{%- for dest in e.destination -%}
+{%- if (proto == 'icmp' and ':' in dest) or (proto == 'ipv6-icmp' and ':' not in dest) -%}
+{%- else -%}
+{%- for port in ports -%}
+{%- if src_list -%}
+{%- for src in src_list if fam(src) == fam(dest) %}
+  {{ rich_accept(p, e.id, seg, dest, proto, port, src) }}
+{%- endfor -%}
+{%- else %}
+  {{ rich_accept(p, e.id, seg, dest, proto, port) }}
+{%- endif -%}
+{%- endfor -%}
+{%- endif -%}
+{%- endfor -%}
+{%- endmacro -%}
+
+{#- The final rule of a segment: log (rate-limited) and drop/reject everything not accepted above. -#}
+{%- macro rich_deny(p, rid, seg) -%}
+<rule priority="32767"><log prefix="{{ prefix(p, rid, seg) }}" level="{{ p.log_level }}"><limit value="{{ p.log_rate }}"/></log><{{ p.egress_action }}/></rule>
+{%- endmacro -%}

@@ -1,0 +1,103 @@
+{% set p = lsag %}
+{% macro dests(e) %}{{ e.destination | join(', ') }}{% endmacro %}
+{% macro ports(e) %}{% if e.protocol in ['tcp', 'udp', 'sctp'] %}{{ e.ports | join(', ') }}/{{ e.protocol }}{% else %}{{ e.protocol }}{% endif %}{% endmacro %}
+# Network policy: {{ p.deployment }}
+
+Profile **{{ p.profile }}**: default deny egress, explicit internal allowlist, firewall
+logging, verifiable tests. Generated from `airgap-policy.yml`; edit that file (in Git) and
+apply it again with Ansible, never this document.
+
+| | |
+|---|---|
+| Deployment | `{{ p.deployment }}` |
+| Firewall | {{ p.backend }}{% if p.backend == 'firewalld' %} policies `layersmith-airgap-admin`, `layersmith-airgap-host-egress`, `layersmith-airgap-forward`{% else %} table `inet layersmith_airgap`{% endif %} |
+| Unauthorised egress | **{{ p._action }}**, logged as `{{ p.log_prefix }}-{{ p._action }}` (at most {{ p.log_rate }} per rule), counted |
+| Administration | {{ p.admin_networks | join(', ') }} on {% for a in p.admin_ports %}{{ a.port }}/{{ a.protocol }}{% if not loop.last %}, {% endif %}{% endfor %}{% if p.restrict_inbound_ssh %} (SSH from nowhere else){% endif %} |
+| DNS | {{ p.dns_servers | join(', ') if p.dns_servers else 'none: no DNS query may leave the host' }} |
+| NTP | {{ p.ntp_servers | join(', ') if p.ntp_servers else 'none' }} |
+
+## What is allowed
+
+Only what is listed here may leave the host or its containers. Everything else is blocked,
+IPv4 and IPv6, TCP, UDP and every other protocol.
+
+| ID | From | Destination | Ports / protocol | Purpose |
+|---|---|---|---|---|
+{% for e in p._egress_rules %}
+| `{{ e.id }}` | {{ e['from'] | join(', ') }}{% if e.source %} (from {{ e.source | join(', ') }}){% endif %} | {{ dests(e) }} | {{ ports(e) }} | {{ e.purpose }} |
+{% endfor %}
+{% if p._container_subnets %}
+| `LS-H-CTR` | host | {{ p._container_subnets | join(', ') }} | all | the host reaches its own containers |
+{% endif %}
+| `LS-H-BASE` | host | fe80::/10, ff02::/16, ICMPv6 neighbour discovery | | IPv6 link-local addressing |
+{% if p.allow_dhcp %}
+| `LS-H-DHCP` | host | 255.255.255.255 | 67/udp | DHCPv4 |
+{% endif %}
+
+"host" is the host's own processes **and rootless containers** (their traffic leaves through
+the user's network helper, pasta or slirp4netns, on the host). "containers" is forwarded
+traffic of rootful containers (Podman, Docker) on any network.
+
+### Inbound
+
+| ID | To | From | Destination | Ports / protocol | Purpose |
+|---|---|---|---|---|---|
+| `LS-I-ADMIN` | host | {{ p.admin_networks | join(', ') }} | | {% for a in p.admin_ports %}{{ a.port }}/{{ a.protocol }} {% endfor %}| administration |
+{% for e in p.ingress %}
+| `{{ e.id }}` | {{ e.to }} | {{ e.sources | join(', ') }} | {{ e.destination | join(', ') }} | {{ ports(e) }} | {{ e.purpose }} |
+{% endfor %}
+
+Inbound to the host beyond this table is left to the firewalld zones. Inbound to rootful
+containers (published ports, after DNAT) is denied unless listed with `to: containers`.
+
+## Container networks
+
+| Network | Mode | Subnet | IPv6 | Owner |
+|---|---|---|---|---|
+{% for n in p.container_networks %}
+| `{{ n.name }}` | {{ n.mode }} | {{ n.subnet or '-' }} | {{ n.subnet6 or '-' }} | {{ n.user or 'root' }} |
+{% else %}
+| (none declared) | | | | |
+{% endfor %}
+
+The test fails when a rootful network exists on the host that is not declared here.
+
+## What is blocked
+
+Everything not listed above, in particular:
+
+- public DNS servers (UDP/TCP 53), DNS over TLS (853) and DNS over HTTPS (443) to anything external;
+- every public address over TCP, UDP and other protocols, IPv4 and IPv6;
+- package and image registries (npm, PyPI, Docker Hub, GitHub, Hugging Face) and public AI providers,
+  unless an internal mirror is listed above;
+- connections between container networks that are not listed;
+- every new inbound connection to rootful containers that is not listed.
+
+A blocked attempt shows up as a log line and in the counter of the deny rule
+(`rid:LS-H-DENY` for the host and rootless containers, `rid:LS-F-DENY` for rootful containers).
+
+## Exceptions
+
+{% for x in p.exceptions %}
+- **{{ x.id }}**: {{ x.what }}. Reason: {{ x.reason }}. Approved by {{ x.approved_by }}{% if x.date | default('') %} on {{ x.date }}{% endif %}.{% if x.containers | default([]) %} Containers: {{ x.containers | join(', ') }}; allows {{ x.allows | default([]) | join(', ') }}.{% endif %}
+
+{% else %}
+None. Every exception to the profile must be listed here with its reason and approver.
+{% endfor %}
+
+## Tested connections
+
+| ID | Name | From | Target | Protocol |
+|---|---|---|---|---|
+{% for t in p.tests.allowed %}
+| `{{ t.id }}` | {{ t.name }} | {{ t.context | default('host') }} | {{ t.target }}{{ t.path | default('') }} | {{ t.protocol | default('tcp') }} |
+{% else %}
+| | no internal connection tests: add them under `tests.allowed` | | | |
+{% endfor %}
+
+{% if p.tests.blocked_internal %}
+Internal targets that are not allowlisted, tested as BLOCKED: {{ p.tests.blocked_internal | join(', ') }}.
+
+{% endif %}
+External targets tested as BLOCKED: {{ (p.tests.external_v4 + p.tests.external_v6) | join(', ') }};
+names {{ p.tests.external_names | join(', ') }}.

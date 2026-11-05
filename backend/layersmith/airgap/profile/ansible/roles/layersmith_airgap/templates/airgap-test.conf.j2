@@ -1,0 +1,37 @@
+{% set p = lsag %}
+# LayerSmith {{ p.profile }} test configuration for {{ p.deployment }} (sourced by airgap-test.sh).
+# Generated from airgap-policy.yml by the layersmith_airgap role; changes are overwritten.
+DEPLOYMENT='{{ p.deployment }}'
+BACKEND={{ p.backend }}
+LOG_PREFIX='{{ p.log_prefix }}'
+ACTION={{ p._action }}
+NFT_TABLE=layersmith_airgap
+STATE_DIR='{{ lsag_state_dir }}'
+POLICY_FILE='{{ (lsag_etc_dir ~ '/airgap-policy.json') }}'
+LOG_FILE='{{ p.log_file }}'
+POLICIES=({% if p.backend == 'firewalld' %}layersmith-airgap-admin layersmith-airgap-host-egress layersmith-airgap-forward{% endif %})
+DNS_SERVERS=({% for s in p.dns_servers %}'{{ s }}' {% endfor %})
+EXTERNAL_V4=({% for s in p.tests.external_v4 %}'{{ s }}' {% endfor %})
+EXTERNAL_V6=({% for s in p.tests.external_v6 %}'{{ s }}' {% endfor %})
+EXTERNAL_NAMES=({% for s in p.tests.external_names %}'{{ s }}' {% endfor %})
+# name|mode|subnet|subnet6|user
+CONTAINER_NETWORKS=(
+{% for n in p.container_networks %}
+  '{{ (n.name ~ '|' ~ n.mode ~ '|' ~ n.subnet ~ '|' ~ n.subnet6 ~ '|' ~ n.user) }}'
+{% endfor %}
+)
+# id|label|context|protocol|target|path|name_to_resolve
+ALLOWED_TESTS=(
+{% for t in p.tests.allowed %}
+  '{{ (t.id ~ '|' ~ t.name ~ '|' ~ (t.context | default('host')) ~ '|' ~ (t.protocol | default('tcp')) ~ '|' ~ t.target ~ '|' ~ (t.path | default('')) ~ '|' ~ (t.name_to_resolve | default(''))) }}'
+{% endfor %}
+)
+# container|what   (what: privileged, network:host, cap:NET_ADMIN, mount:/path)
+EXCEPTIONS=(
+{% for e in p.exceptions %}{% for c in e.containers | default([]) %}{% for w in e.allows | default([]) %}
+  '{{ (c ~ '|' ~ w) }}'
+{% endfor %}{% endfor %}{% endfor %}
+)
+BLOCKED_INTERNAL=({% for s in p.tests.blocked_internal %}'{{ s }}' {% endfor %})
+STARTUP_CONTAINERS=({% for c in p.tests.startup_containers %}'{{ c }}' {% endfor %})
+STARTUP_SECONDS={{ p.tests.startup_seconds | int }}

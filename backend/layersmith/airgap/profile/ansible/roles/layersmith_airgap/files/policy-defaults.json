@@ -1,0 +1,53 @@
+{
+  "profile": "AIRGAP-STRICT",
+  "deployment": "deployment",
+  "backend": "firewalld",
+  "egress_action": "drop",
+  "log_prefix": "LAYERSMITH-EGRESS",
+  "log_rate": "30/m",
+  "log_level": "warning",
+  "log_accepted": false,
+  "log_file": "/var/log/layersmith/airgap-firewall.log",
+  "syslog_target": "",
+  "admin_networks": [],
+  "admin_ports": [
+    {
+      "port": 22,
+      "protocol": "tcp"
+    }
+  ],
+  "restrict_inbound_ssh": false,
+  "dns_servers": [],
+  "ntp_servers": [],
+  "allow_dhcp": false,
+  "egress": [],
+  "ingress": [],
+  "container_networks": [],
+  "exceptions": [],
+  "rollback_minutes": 5,
+  "tests": {
+    "allowed": [],
+    "blocked_internal": [],
+    "external_v4": [
+      "1.1.1.1",
+      "8.8.8.8",
+      "9.9.9.9"
+    ],
+    "external_v6": [
+      "2606:4700:4700::1111",
+      "2001:4860:4860::8888"
+    ],
+    "external_names": [
+      "registry.npmjs.org",
+      "registry-1.docker.io",
+      "pypi.org",
+      "github.com",
+      "api.openai.com",
+      "api.anthropic.com",
+      "huggingface.co",
+      "models.dev"
+    ],
+    "startup_containers": [],
+    "startup_seconds": 60
+  }
+}

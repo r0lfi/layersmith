@@ -1,0 +1,32 @@
+{% import 'macros.j2' as m with context %}
+{% set p = lsag %}
+<?xml version="1.0" encoding="utf-8"?>
+<!-- LayerSmith {{ p.profile }} {{ p.deployment }}: managed file, changes are overwritten. Source: airgap-policy.yml -->
+<policy target="{{ 'REJECT' if p.egress_action == 'reject' else 'DROP' }}" priority="-900">
+  <short>layersmith-airgap-host-egress</short>
+  <description>{{ p.profile }}: default deny for everything this host sends (its own processes and rootless containers, which leave through them). Only the allowlist is accepted; the rest is logged with {{ p.log_prefix }}-{{ p._action }} rid:LS-H-DENY and {{ p.egress_action }}ped.</description>
+  <ingress-zone name="HOST"/>
+  <egress-zone name="ANY"/>
+  <!-- LS-H-BASE: IPv6 link-local and neighbour discovery; the host keeps its own addresses. -->
+  <rule family="ipv6"><destination address="fe80::/10"/><accept/></rule>
+  <rule family="ipv6"><destination address="ff02::/16"/><accept/></rule>
+  <rule family="ipv6"><icmp-type name="neighbour-solicitation"/><accept/></rule>
+  <rule family="ipv6"><icmp-type name="neighbour-advertisement"/><accept/></rule>
+  <rule family="ipv6"><icmp-type name="router-solicitation"/><accept/></rule>
+{% if p.allow_dhcp %}
+  <!-- LS-H-DHCP: DHCPv4 -->
+  <rule family="ipv4"><destination address="255.255.255.255"/><port port="67" protocol="udp"/><accept/></rule>
+{% endif %}
+{% if p._container_subnets %}
+  <!-- LS-H-CTR: the host reaches its own rootful containers (container networks of this deployment). -->
+{% for net in p._container_subnets %}
+  <rule family="{{ m.fam(net) }}"><destination address="{{ net }}"/><accept/></rule>
+{% endfor %}
+{% endif %}
+{% for e in p._egress_rules if 'host' in e['from'] %}
+  <!-- {{ e.id }}: {{ e.purpose }} -->
+  {{ m.entry_rules(p, e, 'host', []) | trim }}
+{% endfor %}
+  <!-- LS-H-DENY: everything else -->
+  {{ m.rich_deny(p, 'LS-H-DENY', 'host') }}
+</policy>

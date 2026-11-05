@@ -1,0 +1,91 @@
+{% set p = lsag %}
+# Security: {{ p.deployment }} ({{ p.profile }})
+
+**Default deny egress + explicit internal allowlist + firewall logging + verifiable tests.**
+
+This deployment is built to run with documented network isolation: the host denies every
+outgoing connection that is not explicitly allowed (IPv4 and IPv6, the host itself, rootful and
+rootless containers), logs and counts what it denies, and a test proves it.
+
+| Document | Contents |
+|---|---|
+| `NETWORK-POLICY.md` | the internal endpoints, ports and protocols this deployment needs, what is blocked, exceptions |
+| `FIREWALL-RULES.md` | the rules as loaded, how to check them, logs, rollback, reboot |
+| `AIRGAP-TEST-REPORT.txt` | the latest test result: time, host, actual result, PASS/FAIL per test |
+| `airgap-policy.yml` | the source of all of the above (in Git) |
+
+## Approval
+
+An {{ p.profile }} deployment is approved only when a test report from the target host shows:
+
+1. unauthorised egress blocked **with firewall evidence** (counter or log line), not just a failed connection;
+2. the blocks documented in the local log;
+3. the approved internal connections working;
+4. rootful and rootless container networks tested;
+5. IPv4 and IPv6 checked;
+6. the same result after a firewall reload and after a reboot (`--phase after-reload`, `after-reboot`);
+7. no automatic internet dependency left (startup test: no blocked attempts while the containers start);
+8. firewall rules and network needs documented (these files);
+9. the report handed to the security team.
+
+The test's verdict is PASS, PASS_WITH_WARNINGS, FAIL or INCOMPLETE. INCOMPLETE (a test that could not
+run) is never an approval.
+
+## Run the test again
+
+```bash
+sudo layersmith-airgap-test                       # report in /var/lib/layersmith-airgap/reports/latest/
+sudo layersmith-airgap-test --phase after-reboot
+ansible-playbook -i inventory airgap-apply.yml --tags test
+```
+
+## Containers
+
+The profile requires, unless an exception is listed in `NETWORK-POLICY.md`:
+
+- no `--privileged`, no `NET_ADMIN`, `NET_RAW`, `SYS_ADMIN`, `SYS_MODULE` or `BPF` capability:
+  a container must not be able to change the host's firewall;
+- no host network (`--network host`): host-network containers would be judged as the host, not as
+  a container;
+- no Podman or Docker socket, no `/etc/firewalld`, `/etc/nftables` or `/run/user` mounts;
+- no proxy variables, and images run with `--pull=never` (Quadlet `Pull=never`): a missing image is
+  an error, never a download - the registry `https://localhost/v2/` attempts of a missing image are
+  exactly this;
+- application settings that turn off updates, telemetry, analytics, crash reporting, plugin, package
+  and model downloads, and every external API or AI-provider fallback. A missing package, model or
+  image must fail with a message, not trigger a download.
+
+The test checks the running containers for these (test `C01`) and restarts the startup containers
+while it watches for blocked egress (`T20`).
+
+## DNS and proxies
+
+DNS goes only to {{ p.dns_servers | join(', ') if p.dns_servers else 'nowhere (no DNS servers are allowed)' }}.
+The test fails when `/etc/resolv.conf` lists another server or systemd-resolved has its compiled-in
+public fallback servers. Proxy variables in the environment, systemd, containers.conf or dnf are
+reported: a proxy is a way out and must itself be an allowlisted internal service.
+
+## Limitations
+
+- A host firewall is one layer. Root (and any process with `CAP_NET_ADMIN`) on this host can change
+  or remove it. Pair it with network-based egress control (perimeter firewall, VLAN ACLs,
+  OpenShift EgressFirewall) and monitor the firewall's changes (`/var/lib/layersmith-airgap/changes.log`,
+  the audit log).
+- macvlan, ipvlan and SR-IOV interfaces bypass the host's forward path; host-network containers are
+  judged as the host. The profile forbids them unless an exception is approved.
+- The kernel log names addresses, ports and interfaces, not processes. Rootless containers leave as
+  the host's address.
+- Logging is rate-limited ({{ p.log_rate }} per rule); the counters count every packet.
+- The test proves the paths it tests: the external targets listed in `NETWORK-POLICY.md`, from the
+  host and from each declared container network. It does not prove the absence of every possible
+  covert channel (for example through an allowed internal service that itself reaches the internet).
+- An internal DNS server that resolves internet names is allowed to; connections to the answers are
+  still blocked.
+{% if p.exceptions %}
+
+## Exceptions in force
+
+{% for x in p.exceptions %}
+- **{{ x.id }}** {{ x.what }} ({{ x.reason }}; approved by {{ x.approved_by }})
+{% endfor %}
+{% endif %}
