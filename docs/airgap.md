@@ -203,6 +203,59 @@ networking skip the host's forward path. The stack uses neither, never runs
 privileged and has no extra interfaces; Air-Gap Validation fails when a
 container does.
 
+## Network Security Profile AIRGAP-STRICT
+
+An optional, reviewable alternative to the stack's own firewall: **default deny
+egress, an explicit allowlist, firewall logging and a test report**. LayerSmith
+changes no firewall here. It generates the files, you apply them with Ansible:
+
+| File | |
+|---|---|
+| `airgap-policy.yml` | the policy, the only file to edit; keep it in Git |
+| `airgap-apply.yml`, `roles/layersmith_airgap` | playbook and role, firewalld or nftables |
+| `SECURITY.md`, `NETWORK-POLICY.md`, `FIREWALL-RULES.md` | documents rendered from the policy |
+| `AIRGAP-TEST-REPORT.txt` | `NOT RUN` until the test has run on the host |
+| `preview/` | the firewall files as the role will write them |
+
+It is in every stack kit (`/opt/llmstack/network-security/`), on the build page
+(**Network security profile**) and at `GET /api/builds/{id}/network-policy`
+(`.../network-security.tar` for the files). DNS, NTP, the registry, mirrors and
+internal APIs come from LayerSmith's air-gap settings; a name that does not
+resolve to an internal address gets no rule and a `# TODO` line.
+
+Only the server knows its admin networks and the subnets the runtime gave the
+stack's networks. Those stay empty, so **the role refuses the policy until they
+are filled in** rather than guess at a rule. `0.0.0.0/0`, `::/0`, ranges wider
+than /8 (IPv4) or /32 (IPv6), host names, rules without a purpose and exceptions
+without an approver are refused the same way, by one validator that LayerSmith
+and the role share. `setup.sh` keeps an edited policy when run again.
+
+```bash
+cd /opt/llmstack/network-security
+vi airgap-policy.yml
+cp inventory.ini.example inventory.ini
+ansible-playbook -i inventory.ini airgap-apply.yml --check --diff
+
+# Together: until the second has loaded its rules the containers have no host firewall.
+sudo llmstack firewall remove
+ansible-playbook -i inventory.ini airgap-apply.yml -e layersmith_airgap_test_after_reboot=true
+```
+
+The stack's own firewall has to go first: if it drops a packet before this one
+sees it, the test finds no evidence in this firewall's counters and reports the
+block as unproven. Afterwards, update with `setup.sh --no-firewall`.
+
+The playbook validates on the controller, backs up the firewall, arms a rollback
+timer (5 minutes), loads the rules, and confirms only when a **new** SSH
+connection works. Then it tests, again after a reload and (with the option above)
+after a reboot. A blocked connection passes only with evidence from this host's
+firewall: its deny counter or a `LAYERSMITH-EGRESS` log line. No route is a warning, not
+proof. Reports are fetched to `./reports/<host>/`.
+
+Limits: the test's container checks use Podman, so containers on Docker are not
+tested. The stack's internal network is not listed because it has no route out. The startup
+test restarts Open WebUI and the router, so run it outside working hours.
+
 ## Kubernetes / OpenShift
 
 `k8s/networkpolicy.yaml` (or **Settings → NetworkPolicy**): default-deny for

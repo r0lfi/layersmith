@@ -29,6 +29,7 @@ from layersmith.airgap import components as airgap_components
 from layersmith.airgap import firewall as airgap_firewall
 from layersmith.airgap import k8s as airgap_k8s
 from layersmith.airgap import policy as airgap_policy
+from layersmith.airgap import profile as airgap_profile
 from layersmith.airgap import stack as airgap_stack
 from layersmith.airgap import validation as airgap_validation
 from layersmith.airgap.assets_path import PROBE as AIRGAP_PROBE
@@ -2096,6 +2097,31 @@ def stack_kit_file(build_id: str, filename: str, request: Request, state=Depends
     record, part = item["_record"], item["_part"]
     return _ranged(request, part["size"], lambda start, length: state["stack_images"].read_part(
         record, part, start, length), attachment)
+
+
+@router.get("/builds/{build_id}/network-policy")
+def stack_network_policy(build_id: str, state=Depends(get_state)):
+    """The stack's AIRGAP-STRICT profile: what it allows, and what must be completed on the server."""
+    with state["session_factory"]() as session:
+        build = session.get(Build, build_id)
+        if build is None:
+            raise HTTPException(404, "Build not found")
+        recipe = _stack_recipe_of(build)
+    policy, notes = airgap_stack.network_policy(recipe, airgap_policy.current())
+    return {**airgap_profile.summary(policy, notes), "policy_yaml": airgap_profile.policy_yaml(policy, notes)}
+
+
+@router.get("/builds/{build_id}/network-policy/network-security.tar")
+def stack_network_policy_tar(build_id: str, state=Depends(get_state)):
+    with state["session_factory"]() as session:
+        build = session.get(Build, build_id)
+        if build is None:
+            raise HTTPException(404, "Build not found")
+        recipe = _stack_recipe_of(build)
+    files = airgap_stack.network_security_files(recipe, airgap_policy.current())
+    tree = {path: (data.decode("utf-8"), mode) for path, (data, mode) in files.items()}
+    return Response(stack_kit.files_tar(tree, "network-security"), media_type="application/x-tar",
+                    headers={"Content-Disposition": 'attachment; filename="network-security.tar"'})
 
 
 @router.post("/uploads", status_code=201)

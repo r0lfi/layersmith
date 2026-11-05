@@ -15,7 +15,8 @@ import yaml
 
 from layersmith.airgap import firewall as nft_firewall
 from layersmith.airgap import policy as ap
-from layersmith.airgap import profile
+from layersmith.airgap import profile, stack
+from layersmith.llmstack import kit, recipes
 
 ROLE = profile.ROLE
 TEST_SCRIPT = ROLE / "files" / "airgap-test.sh"
@@ -171,6 +172,83 @@ def test_summary_reports_the_allowlist_and_refusals():
     assert {"LS-DNS-UDP", "E-MODELS"} <= {e["id"] for e in good["egress"]}
     bad = profile.summary(policy(admin_networks=[]))
     assert any("admin_networks" in e for e in bad["errors"])
+
+
+# ---------------------------------------------------------- the LLM Inference Stack
+
+def _stack(runtime: str = "podman") -> dict:
+    request = recipes.default_request("lightweight")
+    request["runtime"] = runtime
+    return recipes.resolve(request, strict=False)
+
+
+CLIENTS = ap.Policy(internal_cidrs=["10.0.0.0/8"], client_cidrs=["10.1.0.0/24"], dns_servers=["10.0.0.53"])
+
+
+def test_a_stack_policy_is_refused_until_the_server_has_completed_it():
+    built, notes = stack.network_policy(_stack(), CLIENTS)
+    errors, _ = profile.check(built)
+    assert any("admin_networks is empty" in e for e in errors)
+    assert any("needs its subnet" in e for e in errors)
+    assert any("I-WEBUI" in e and "destination" in e for e in errors)
+    assert any("admin_networks" in n for n in notes) and any("network inspect" in n for n in notes)
+
+
+def test_a_completed_stack_policy_is_accepted_and_opens_only_the_web_ui():
+    recipe = _stack()
+    built, _ = stack.network_policy(recipe, CLIENTS)
+    built["admin_networks"] = ["10.0.0.5/32"]
+    built["container_networks"][0]["subnet"] = "10.89.7.0/24"
+    built["ingress"][0]["destination"] = ["10.89.7.0/24"]
+    assert profile.check(built)[0] == []
+    forward = profile.firewall_files(built)["firewalld/policies/layersmith-airgap-forward.xml"]
+    assert 'source address="10.1.0.0/24"' in forward and 'destination address="10.89.7.0/24"' in forward
+    assert 'port="8080"' in forward
+
+
+def test_the_stack_policy_names_the_published_network_and_not_the_internal_one():
+    recipe = _stack()
+    built, _ = stack.network_policy(recipe, CLIENTS)
+    assert [n["name"] for n in built["container_networks"]] == [f"{recipe['name']}-public"]
+    assert built["tests"]["startup_containers"] == [f"{recipe['name']}-open-webui", f"{recipe['name']}-router"]
+    docker, notes = stack.network_policy(_stack("docker"), CLIENTS)
+    assert docker["container_networks"][0]["name"] == f"{recipe['name']}_public"
+    assert docker["tests"]["startup_containers"] == []
+    assert any("Docker are not tested" in n for n in notes)
+
+
+def test_with_no_client_networks_the_web_ui_rule_is_refused_not_open():
+    built, notes = stack.network_policy(_stack(), ap.Policy())
+    assert built["ingress"][0]["sources"] == []
+    assert any("I-WEBUI" in e and "sources is empty" in e for e in profile.check(built)[0])
+    assert any(n.startswith("I-WEBUI sources") for n in notes)
+
+
+def test_the_kit_carries_the_profile_with_its_open_points_as_comments():
+    tree = stack.files(_stack(), "localhost/x:1", CLIENTS)
+    policy_text, mode = tree["network-security/airgap-policy.yml"]
+    assert mode == 0o644 and "# TODO admin_networks" in policy_text
+    assert tree["network-security/roles/layersmith_airgap/files/airgap-test.sh"][1] == 0o755
+    assert "RESULT: NOT RUN" in tree["network-security/AIRGAP-TEST-REPORT.txt"][0]
+
+
+def test_setup_keeps_a_completed_policy():
+    script = kit.setup_script(stack_name="s", runtime="podman", vllm=None, images=[], models=[],
+                              router_models=[], metadata=[], webui_port=3000)
+    assert 'kept your $ns_policy' in script
+    assert script.index('rm "$src/$ns_policy"') < script.index('cp -a "$src/." "$dir/"')
+    assert subprocess.run(["bash", "-n"], input=script, text=True).returncode == 0
+
+
+def test_a_name_is_looked_up_once_a_minute(monkeypatch):
+    calls = []
+    monkeypatch.setattr(profile.socket, "getaddrinfo",
+                        lambda host, *a, **k: calls.append(host) or [(0, 0, 0, "", ("10.0.0.9", 0))])
+    profile._LOOKUPS.clear()
+    assert profile.endpoint_entry("E", "p", "https://mirror.internal/x")["destination"] == ["10.0.0.9"]
+    assert profile.endpoint_entry("E", "p", "https://mirror.internal/y")["destination"] == ["10.0.0.9"]
+    assert calls == ["mirror.internal"]
+    profile._LOOKUPS.clear()
 
 
 # ------------------------------------------------------------------- role scripts

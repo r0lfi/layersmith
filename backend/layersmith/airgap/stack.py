@@ -8,6 +8,7 @@
   airgap/components.json      every component's offline settings and what remains external
   airgap/policy.json          the policy this kit was generated with
   bin/airgap-validate         Air-Gap Validation
+  network-security/           the AIRGAP-STRICT profile: Ansible role, policy, documents, test (optional)
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ import json
 import shlex
 
 from layersmith import config as ls_config
-from layersmith.airgap import components, firewall, k8s
+from layersmith.airgap import components, firewall, k8s, profile
 from layersmith.airgap.assets_path import PROBE, VALIDATE
 from layersmith.airgap.policy import Policy
 from layersmith.llmstack import catalog
@@ -194,6 +195,36 @@ def validate_meta(recipe: dict, image: str, policy: Policy, build_id: str | None
     }
 
 
+def network_policy(recipe: dict, policy: Policy) -> tuple[dict, list[str]]:
+    """(AIRGAP-STRICT policy of this stack, what must be completed on the server).
+
+    Only the server knows the admin networks and the subnets the runtime gave the stack's networks. Those
+    stay empty, so the role refuses the policy and names them, rather than guess at a firewall rule.
+    The internal network has no route out and is not listed: the test's internal DNS check would fail there.
+    """
+    name = recipe["name"]
+    runtime = recipe["runtime"]
+    podman = runtime == "podman"
+    public = f"{name}-public" if podman else f"{name}_public"
+    inspect = ("podman network inspect {} --format '{{{{range .Subnets}}}}{{{{.Subnet}}}} {{{{end}}}}'" if podman
+               else "docker network inspect {} --format '{{{{range .IPAM.Config}}}}{{{{.Subnet}}}} {{{{end}}}}'")
+    notes = [
+        "admin_networks: the networks SSH comes from. The firewall keeps them open when it is loaded.",
+        f"container_networks subnet and I-WEBUI destination: after llmstack up, {inspect.format(public)}",
+    ]
+    clients = [str(net) for net in policy.client_networks()]
+    if not clients:
+        notes.append("I-WEBUI sources: the networks that may open Open WebUI.")
+    if not podman:
+        notes.append("The test runs its container checks with Podman: containers on Docker are not tested.")
+    ingress = [{"id": "I-WEBUI", "purpose": "Open WebUI from the client networks", "to": "containers",
+                "sources": clients, "destination": [], "protocol": "tcp", "ports": [8080]}]
+    tests = {"startup_containers": [f"{name}-open-webui", f"{name}-router"] if podman else []}
+    built = profile.from_settings(policy, deployment=name, ingress=ingress, tests=tests, notes=notes,
+                                  container_networks=[{"name": public, "mode": "rootful", "subnet": ""}])
+    return built, notes
+
+
 def files(recipe: dict, image: str, policy: Policy, build_id: str | None = None,
           upload_url: str = "") -> dict[str, tuple[str, int]]:
     out: dict[str, tuple[str, int]] = {}
@@ -210,4 +241,10 @@ def files(recipe: dict, image: str, policy: Policy, build_id: str | None = None,
                                                  if c["id"] in component_ids(recipe)], indent=2) + "\n", 0o644)
     out["airgap/policy.json"] = (json.dumps(policy.as_dict(), indent=2, default=list) + "\n", 0o644)
     out["bin/airgap-validate"] = (VALIDATE.read_text(encoding="utf-8"), 0o755)
+    for path, (data, mode) in network_security_files(recipe, policy).items():
+        out[f"network-security/{path}"] = (data.decode("utf-8"), mode)
     return out
+
+
+def network_security_files(recipe: dict, policy: Policy) -> dict[str, tuple[bytes, int]]:
+    return profile.bundle_files(*network_policy(recipe, policy))

@@ -405,6 +405,12 @@ if [ -f "$dir/routing-policy.yaml" ] && ! cmp -s "$dir/routing-policy.yaml" "$sr
   rm "$src/routing-policy.yaml"
   echo "  kept your routing-policy.yaml; LayerSmith's is routing-policy.yaml.new"
 fi
+ns_policy=network-security/airgap-policy.yml
+if [ -f "$dir/$ns_policy" ] && ! cmp -s "$dir/$ns_policy" "$src/$ns_policy"; then
+  cp "$src/$ns_policy" "$dir/$ns_policy.new"
+  rm "$src/$ns_policy"
+  echo "  kept your $ns_policy; LayerSmith's is $ns_policy.new"
+fi
 cp -a "$src/." "$dir/"
 cd "$dir" || exit 1
 if [ ! -f .env ]; then
@@ -594,6 +600,11 @@ AIRGAP_DNS_SERVERS=...      your internal DNS servers
 ```
 
 If your internal network uses other addresses, edit those lines and run `sudo llmstack firewall apply`.
+
+For a security review, `/opt/llmstack/network-security/` holds the optional AIRGAP-STRICT profile:
+an Ansible role with automatic rollback, rule documents and a test report. See its README.md.
+It replaces this firewall: `sudo llmstack firewall remove`, apply the role, and from then on run
+`setup.sh` with `--no-firewall`.
 
 ## 6. Open the web UI
 

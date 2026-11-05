@@ -244,6 +244,11 @@ nothing else, while Open WebUI stays open to internal clients. `--no-firewall`
 skips it. Also: `llmstack firewall`, a NetworkPolicy and `llmstack
 airgap-validate`. See [airgap.md](airgap.md).
 
+For a security review, each kit also carries the optional **AIRGAP-STRICT**
+profile in `network-security/` (Ansible role with automatic rollback, rule
+documents, test report), shown on the build page. It replaces the firewall
+above. See [Network Security Profile](airgap.md#network-security-profile-airgap-strict).
+
 ## Tests
 
 | Test | Where | What |

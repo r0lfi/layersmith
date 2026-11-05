@@ -598,6 +598,15 @@ def test_api_catalog_resolve_and_build_kit(client, monkeypatch):
     assert tar.status_code == 200 and tarfile.open(fileobj=io.BytesIO(tar.content)).getmember("llmstack/compose.yaml")
     setup = client.get(f"/api/builds/{started['id']}/stack/setup.sh")
     assert setup.status_code == 200 and setup.text.startswith("#!/usr/bin/env bash")
+    members = tarfile.open(fileobj=io.BytesIO(tar.content)).getnames()
+    assert "llmstack/network-security/airgap-policy.yml" in members
+    policy = client.get(f"/api/builds/{started['id']}/network-policy").json()
+    assert policy["profile"] == "AIRGAP-STRICT" and any("admin_networks" in e for e in policy["errors"])
+    assert "# TODO admin_networks" in policy["policy_yaml"] and policy["ingress"][0]["id"] == "I-WEBUI"
+    bundle = client.get(f"/api/builds/{started['id']}/network-policy/network-security.tar")
+    assert bundle.status_code == 200
+    assert "network-security/airgap-apply.yml" in tarfile.open(fileobj=io.BytesIO(bundle.content)).getnames()
+    assert client.get("/api/builds/nope/network-policy").status_code == 404
     assert client.get(f"/api/builds/{started['id']}/stack/download-all.sh").status_code == 409
     assert client.get(f"/api/builds/{started['id']}/stack/../../etc/passwd").status_code == 404
 

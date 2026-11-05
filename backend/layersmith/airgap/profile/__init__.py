@@ -22,6 +22,7 @@ import importlib.util
 import ipaddress
 import json
 import socket
+import time
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -70,6 +71,23 @@ def normalized(policy: dict) -> dict:
 
 # ------------------------------------------------------------ building a policy
 
+#: host -> (time, addresses). The stack's kit view is polled, and a name that does not resolve can take seconds.
+_LOOKUPS: dict[str, tuple[float, list[str]]] = {}
+LOOKUP_SECONDS = 60
+
+
+def _lookup(host: str) -> list[str]:
+    cached = _LOOKUPS.get(host)
+    if cached and time.monotonic() - cached[0] < LOOKUP_SECONDS:
+        return cached[1]
+    try:
+        addresses = sorted({info[4][0] for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
+    except OSError:
+        addresses = []
+    _LOOKUPS[host] = (time.monotonic(), addresses)
+    return addresses
+
+
 def _resolve_internal(host: str, is_internal) -> list[str]:
     """Internal addresses of HOST (a name or an address). Public answers are dropped, never allowed."""
     host = host.strip("[]")
@@ -77,11 +95,7 @@ def _resolve_internal(host: str, is_internal) -> list[str]:
         return [str(ipaddress.ip_address(host))] if is_internal(host) else []
     except ValueError:
         pass
-    try:
-        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-    except OSError:
-        return []
-    return sorted({info[4][0] for info in infos if is_internal(info[4][0])})
+    return [address for address in _lookup(host) if is_internal(address)]
 
 
 def endpoint_entry(rule_id: str, purpose: str, url_or_hostport: str, *, sources=("host", "containers"),

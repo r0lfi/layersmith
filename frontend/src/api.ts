@@ -1130,6 +1130,7 @@ export const api = {
       `/llm-stack/model-facts?repo_id=${encodeURIComponent(repoId)}&revision=${encodeURIComponent(revision)}`),
   stackKit: (buildId: string) => request<StackKit>(`/builds/${buildId}/stack`),
   stackPrepare: (buildId: string) => request<StackKit>(`/builds/${buildId}/stack/prepare`, { method: "POST" }),
+  networkPolicy: (buildId: string) => request<NetworkPolicy>(`/builds/${buildId}/network-policy`),
   opencodeCatalog: () => request<OpencodeCatalog>("/opencode/catalog"),
   opencodeResolve: (opencode: OpencodeRequest) =>
     request<OpencodeResolve>("/opencode/resolve", { method: "POST", body: JSON.stringify({ opencode }) }),
@@ -1336,6 +1337,19 @@ export interface StackResolve {
   recipe?: StackRecipe;
   router_config?: string;
   names?: { name: string; repository: string; tag: string };
+}
+
+export interface NetworkPolicy {
+  profile: string;
+  deployment: string;
+  backend: string;
+  errors: string[];
+  warnings: string[];
+  notes: string[];
+  egress: { id: string; from: string[]; destination: string[]; protocol: string; ports: string[]; purpose: string }[];
+  ingress: { id: string; sources: string[]; destination: string[]; protocol: string; ports: string[]; purpose: string }[];
+  files: string[];
+  policy_yaml: string;
 }
 
 export interface StackKit {

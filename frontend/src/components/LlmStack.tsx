@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, AimlDetail, formatDecimalBytes, StackKit } from "../api";
+import { api, AimlDetail, formatDecimalBytes, NetworkPolicy, StackKit } from "../api";
 import { Banner, Card, usePoll } from "./ui";
 import { FileTable } from "../pages/Models";
 import { DownloadAllButton } from "./DownloadAll";
@@ -127,6 +127,85 @@ llmstack status               # what runs, which models are ready
               in <span className="mono">quadlet/</span>, configuration in <span className="mono">config/</span>. Edit, then
               {" "}<span className="mono">llmstack restart &lt;service&gt;</span>. INSTALL.md says which file belongs to which container.
             </p>
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/**
+ * The optional AIRGAP-STRICT profile of a stack: what the firewall allows and what only the server knows.
+ * It is in the air-gap package (network-security/); this card shows it and hands it to a security review.
+ */
+export function NetworkPolicyCard({ buildId }: { buildId: string }) {
+  const [policy, setPolicy] = useState<NetworkPolicy | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [showPolicy, setShowPolicy] = useState(false);
+
+  useEffect(() => {
+    api.networkPolicy(buildId).then(setPolicy, (exc: Error) => setError(exc.message));
+  }, [buildId]);
+
+  const list = (values: string[]) => values.join(", ") || "not set";
+
+  return (
+    <div style={{ marginBottom: "1rem" }} id="network-security">
+      <Card title="Network security profile: AIRGAP-STRICT (optional)">
+        {error && <Banner>{error}</Banner>}
+        {!policy ? (!error && <p className="dim">Loading…</p>) : (
+          <>
+            <p style={{ marginTop: 0 }}>
+              Default deny for everything leaving the server, an explicit allowlist, firewall logging and a test report
+              for a security review. It is applied with Ansible and is an alternative to the firewall
+              {" "}<span className="mono">setup.sh</span> loads. LayerSmith changes no firewall itself.
+            </p>
+            {policy.errors.length > 0 && (
+              <Banner kind="warn">
+                To complete on the server, in <span className="mono">/opt/llmstack/network-security/airgap-policy.yml</span>.
+                The playbook refuses the policy until then:
+                <ul style={{ margin: "0.4rem 0 0" }}>{policy.errors.map((e) => <li key={e}>{e}</li>)}</ul>
+              </Banner>
+            )}
+            {policy.notes.length > 0 && (
+              <>
+                <h3>What to fill in</h3>
+                <ul>{policy.notes.map((n) => <li key={n}>{n}</li>)}</ul>
+              </>
+            )}
+            {policy.warnings.map((w) => <Banner key={w} kind="info">{w}</Banner>)}
+            <h3>Allowlist</h3>
+            <table className="table">
+              <thead><tr><th>Rule</th><th>Direction</th><th>From</th><th>To</th><th>Port</th><th>Why</th></tr></thead>
+              <tbody>
+                {policy.egress.map((e) => (
+                  <tr key={e.id}><td data-label="Rule" className="mono">{e.id}</td><td data-label="Direction">out</td><td data-label="From">{list(e.from)}</td>
+                    <td data-label="To" className="mono">{list(e.destination)}</td><td data-label="Port" className="mono">{e.protocol} {e.ports.join(", ")}</td><td data-label="Why">{e.purpose}</td></tr>
+                ))}
+                {policy.ingress.map((e) => (
+                  <tr key={e.id}><td data-label="Rule" className="mono">{e.id}</td><td data-label="Direction">in</td><td data-label="From" className="mono">{list(e.sources)}</td>
+                    <td data-label="To" className="mono">{list(e.destination)}</td><td data-label="Port" className="mono">{e.protocol} {e.ports.join(", ")}</td><td data-label="Why">{e.purpose}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="faint">Everything else is logged and dropped, IPv4 and IPv6.</p>
+            <div className="row" style={{ gap: "0.5rem", flexWrap: "wrap" }}>
+              <a className="button" href={`/api/builds/${buildId}/network-policy/network-security.tar`}>Download network-security.tar</a>
+              <button className="ghost" onClick={() => setShowPolicy(!showPolicy)}>{showPolicy ? "Hide policy" : "Show policy"}</button>
+            </div>
+            {showPolicy && <pre className="code" style={{ marginTop: "0.8rem" }}>{policy.policy_yaml}</pre>}
+            <h3>On the air-gapped server</h3>
+            <pre className="code">{`cd /opt/llmstack/network-security
+vi airgap-policy.yml                    # complete it
+cp inventory.ini.example inventory.ini  # the hosts
+ansible-playbook -i inventory.ini airgap-apply.yml --check --diff
+
+# replaces the firewall setup.sh loaded. Run these two together: until the second has loaded
+# its rules (about a minute) the containers have no host firewall
+sudo llmstack firewall remove
+ansible-playbook -i inventory.ini airgap-apply.yml -e layersmith_airgap_test_after_reboot=true
+
+# later updates: sudo bash setup.sh --no-firewall`}</pre>
           </>
         )}
       </Card>

@@ -9,7 +9,7 @@ import { GpuKit } from "../components/GpuKit";
 import { AiMlPanel } from "../components/AiMl";
 import { OpenShiftPanel } from "../components/OpenShift";
 import { OpencodePanel } from "../components/Opencode";
-import { LlmStackPanel, StackPackageCard } from "../components/LlmStack";
+import { LlmStackPanel, NetworkPolicyCard, StackPackageCard } from "../components/LlmStack";
 import { AirgapValidationPanel } from "../components/Airgap";
 import { BuildDownloadLinks, CopyLink } from "../components/DownloadLinks";
 
@@ -165,6 +165,7 @@ export default function BuildDetail() {
       {actionError && <Banner>{actionError}</Banner>}
 
       {isStack && <StackPackageCard buildId={build.id} />}
+      {isStack && <NetworkPolicyCard buildId={build.id} />}
 
       <div className="grid two">
         <Card title="Image">
