@@ -80,6 +80,10 @@ Nothing stopped the setup, but these will stop you if you build your own:
 | `Gateway` never becomes Programmed | it waits for a load balancer | `ClusterIP`, reached with port-forward |
 | One node is out of CPU | Istio and each scheduler ask for far more than a simulator needs | lower requests |
 
+**Not for production:** the gateway does not verify the certificate of llm-d's
+scheduler, because KServe generates a self-signed one
+(`11-llm-d-scheduler-tls.yaml`). Upstream's `payload-processing` rules do the same.
+
 Also on this path, and not tested: Keycloak or another OIDC provider
 (`AITenant.spec.oidc`), Authorino's TLS listener (the tenant reports it as a
 warning, and traffic to Authorino is in clear text), observability and usage
@@ -181,7 +185,7 @@ user:
 ```bash
 TOKEN=$(kubectl create token poc-user -n maas-poc-users --duration=15m \
   --audience=https://kubernetes.default.svc)
-curl --cacert /tmp/maas-poc-ca.crt -X POST https://localhost:18443/maas-api/v1/api-keys \
+curl --cacert /run/maas-poc/ca.crt -X POST https://localhost:18443/maas-api/v1/api-keys \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"my-basis","subscription":"basis","expiresIn":"24h"}'
 ```
@@ -192,9 +196,9 @@ Read the key without leaving it in your shell history:
 
 ```bash
 read -rs KEY     # paste the Basis key, then Enter
-curl --cacert /tmp/maas-poc-ca.crt https://localhost:18443/v1/models \
+curl --cacert /run/maas-poc/ca.crt https://localhost:18443/v1/models \
   -H "Authorization: Bearer $KEY"
-curl --cacert /tmp/maas-poc-ca.crt https://localhost:18443/llm/model-b/v1/chat/completions \
+curl --cacert /run/maas-poc/ca.crt https://localhost:18443/llm/model-b/v1/chat/completions \
   -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' \
   -d '{"model":"model-b","messages":[{"role":"user","content":"Hello"}],"max_tokens":5}'
 ```
@@ -266,7 +270,7 @@ Success: `podman ps -a` no longer lists `maas-poc-control-plane`. `kind`, `kubec
 
 ## Test results
 
-From a clean install on a test VM with 4 CPUs and 8 GB, on 2026-11-06: **28 passed, 0
+From a clean install on a test VM with 4 CPUs and 8 GB, on 2026-11-06: **29 passed, 0
 failed**. Calls went through the real gateway, Authorino, Limitador, llm-d's
 scheduler and the simulator.
 
@@ -275,7 +279,7 @@ scheduler and the simulator.
 | Models listed | `model-a` | `model-a`, `model-b` |
 | Call to model A | 200 | 200 |
 | Call to model B, address known | **403** | 200 |
-| Over the token limit | **429** after 4 calls, 200 again a minute later | still 200 |
+| Over the token limit | **429** after 5 calls, 200 again a minute later | still 200 |
 | After the Basis key is blocked | **403** | 200 on both models |
 
 | Other tests | Result |
@@ -287,17 +291,16 @@ scheduler and the simulator.
 | Utvidet to model A, 100 calls | 100 answered 200 |
 | Model B added to Basis, same key | 200 at once; 403 again after the change was undone |
 | A pod with no key, straight at model B's server, **without** the NetworkPolicy | **reached it, skipping MaaS entirely** |
-| The same **with** the NetworkPolicy | blocked, and the gateway still works |
+| The same **with** the NetworkPolicy, also from the models' own namespace | blocked, and the gateway still works |
 
 The last two rows matter: **MaaS alone does not protect the model server.** Any pod
 in the cluster can reach it until `50-only-the-gateway-reaches-the-models.yaml` is
-applied. The policy lets every pod in the `llm` namespace through, because llm-d's
-scheduler needs it, so keep clients out of that namespace.
+applied. The policy lets only the gateway's pods and llm-d's scheduler through.
 
 ## Known problems
 
 **`/v1/models` often fails, with a valid key.** In the final run it gave the full
-list in 77 of 100 calls with the Utvidet key, and 55 of 100 with the Basis key. The
+list in 61 of 100 calls with the Utvidet key, and 53 of 100 with the Basis key. The
 rest answered with an empty list, `AUTH_FAILURE` (HTTP 500) or `API key has no
 subscription bound` (HTTP 403).
 

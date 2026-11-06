@@ -20,6 +20,12 @@ spec:
         mode: Terminate
         certificateRefs:
           - name: maas-gateway-tls
+      # Only the models and maas-api may attach routes to this gateway.
       allowedRoutes:
         namespaces:
-          from: All
+          from: Selector
+          selector:
+            matchExpressions:
+              - key: kubernetes.io/metadata.name
+                operator: In
+                values: [llm, odh-ai-gateway-infra]

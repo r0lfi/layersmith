@@ -11,8 +11,10 @@ export PATH=$PATH:/usr/local/bin
 MAAS_URL=${MAAS_URL:-https://localhost:18443}
 TOKEN_NS=maas-poc-users
 AUDIENCE=https://kubernetes.default.svc
-CA=${MAAS_CA:-/tmp/maas-poc-ca.crt}
-[ -s "$CA" ] || kubectl get secret maas-poc-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' | base64 -d > "$CA"
+# In a private folder, and always fresh from the cluster: a CA file left in /tmp could be someone else's.
+CA=/run/maas-poc/ca.crt
+install -d -m 0700 /run/maas-poc
+kubectl get secret maas-poc-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' | base64 -d > "$CA"
 
 token() { kubectl create token "$1" -n "$TOKEN_NS" --duration=15m --audience="$AUDIENCE"; }
 api() {  # METHOD PATH TOKEN [BODY]

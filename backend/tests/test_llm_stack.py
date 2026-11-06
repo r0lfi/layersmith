@@ -733,4 +733,24 @@ def test_maas_poc_only_lets_the_gateway_reach_the_models():
                   and d["metadata"]["name"] == "only-the-gateway-reaches-the-models")
     assert policy["spec"]["podSelector"]["matchLabels"] == {"kserve.io/component": "workload"}
     sources = policy["spec"]["ingress"][0]["from"]
+    assert len(sources) == 2
     assert sources[0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == "maas-gateway"
+    assert sources[0]["podSelector"]["matchLabels"] == {"gateway.networking.k8s.io/gateway-name": "maas-default-gateway"}
+    assert sources[1] == {"podSelector": {"matchLabels": {"app.kubernetes.io/component": "llminferenceservice-router-scheduler"}}}
+
+
+def test_maas_poc_gateway_takes_routes_only_from_the_models_and_maas_api():
+    gateway = next(d for d in _maas_documents() if d["kind"] == "Gateway")
+    allowed = gateway["spec"]["listeners"][0]["allowedRoutes"]["namespaces"]
+    assert allowed["from"] == "Selector"
+    assert allowed["selector"]["matchExpressions"][0]["values"] == ["llm", "odh-ai-gateway-infra"]
+
+
+def test_maas_poc_scripts_keep_private_files_out_of_tmp():
+    for name in ("keys.sh", "test.sh", "install-maas.sh", "cleanup.sh"):
+        assert "/tmp/" not in (MAAS_POC / name).read_text(), name
+    # Routes go before the rules that protect them, and the test always restores the NetworkPolicy.
+    cleanup = (MAAS_POC / "cleanup.sh").read_text()
+    assert cleanup.index("10-models.yaml") < cleanup.index("30-maas-auth-policy.yaml")
+    trap = next(line for line in (MAAS_POC / "test.sh").read_text().splitlines() if line.startswith("trap "))
+    assert "50-only-the-gateway-reaches-the-models.yaml" in trap

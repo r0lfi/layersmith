@@ -12,9 +12,14 @@ spec:
   policyTypes: [Ingress]
   ingress:
     - from:
-        # The gateway.
+        # The gateway's own pods, and no others in its namespace.
         - namespaceSelector:
             matchLabels:
               kubernetes.io/metadata.name: maas-gateway
+          podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: maas-default-gateway
         # llm-d's scheduler reads the model server's metrics.
-        - podSelector: {}
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/component: llminferenceservice-router-scheduler

@@ -5,7 +5,7 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 export PATH=$PATH:/usr/local/bin
 URL=https://localhost:18443
-CA=/tmp/maas-poc-ca.crt
+CA=/run/maas-poc/ca.crt
 PASS=0; FAIL=0
 ok() { PASS=$((PASS+1)); echo "PASS  $*"; }
 no() { FAIL=$((FAIL+1)); echo "FAIL  $*"; }
@@ -38,14 +38,16 @@ wait_for() {  # DESCRIPTION EXPECTED SECONDS COMMAND...: repeat until the comman
     sleep 5
   done
 }
-direct() {  # status of a call straight at the model server, from a pod that is not the gateway
-  kubectl run "probe-$RANDOM" -n default --rm -i --restart=Never --quiet --image=docker.io/library/alpine:3.22 --command -- \
+direct() {  # NAMESPACE: a call straight at the model server, from a pod that is not the gateway
+  kubectl run "probe-$RANDOM" -n "${1:-default}" --rm -i --restart=Never --quiet --image=docker.io/library/alpine:3.22 --command -- \
     sh -c "wget -q -T 6 -O - --post-data='{\"model\":\"model-b\",\"messages\":[{\"role\":\"user\",\"content\":\"hei\"}]}' --header=Content-Type:application/json http://model-b-kserve-workload-svc.llm.svc.cluster.local:8000/v1/chat/completions >/dev/null 2>&1 && echo reached || echo blocked" 2>/dev/null | tail -1
 }
 
+install -d -m 0700 /run/maas-poc
 kubectl get secret maas-poc-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' | base64 -d > "$CA"
 ./keys.sh forward >/dev/null 2>&1 & FORWARD=$!
-trap 'kill $FORWARD 2>/dev/null; kubectl apply -f manifests/poc/40-maas-subscriptions.yaml >/dev/null 2>&1' EXIT
+# Whatever happens, leave the access rules and the NetworkPolicy as they were.
+trap 'kill $FORWARD 2>/dev/null; kubectl apply -f manifests/poc/40-maas-subscriptions.yaml -f manifests/poc/50-only-the-gateway-reaches-the-models.yaml >/dev/null 2>&1' EXIT
 sleep 3
 run=$(date +%s)
 
@@ -91,6 +93,7 @@ echo "INFO  without the NetworkPolicy, a pod with no key: $(direct)"
 kubectl apply -f manifests/poc/50-only-the-gateway-reaches-the-models.yaml >/dev/null
 sleep 5
 is "With the NetworkPolicy, a pod with no key" blocked "$(direct)"
+is "With the NetworkPolicy, a pod in the models' own namespace" blocked "$(direct llm)"
 is "The gateway still reaches model B (Utvidet)" 200 "$(call "$UTVIDET" model-b)"
 
 section "Token limit (Basis: 100 tokens per minute on model A)"

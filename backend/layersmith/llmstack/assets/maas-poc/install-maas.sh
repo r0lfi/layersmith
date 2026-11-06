@@ -13,9 +13,9 @@ step "MaaS controller image (upstream publishes no $MAAS_VERSION tag, so build i
 if ! podman image exists "localhost/maas-controller:$MAAS_VERSION"; then
   podman build -q -t "localhost/maas-controller:$MAAS_VERSION" -f upstream-maas/maas-controller/Dockerfile upstream-maas
 fi
-podman save -q "localhost/maas-controller:$MAAS_VERSION" -o /tmp/maas-controller.tar
-kind load image-archive /tmp/maas-controller.tar --name maas-poc
-rm -f /tmp/maas-controller.tar
+private=$(mktemp -d); trap 'rm -rf "$private"' EXIT
+podman save -q "localhost/maas-controller:$MAAS_VERSION" -o "$private/maas-controller.tar"
+kind load image-archive "$private/maas-controller.tar" --name maas-poc
 
 step "Namespaces"
 for ns in maas-gateway opendatahub odh-ai-gateway-infra models-as-a-service ai-tenants; do
@@ -31,7 +31,7 @@ done
 kubectl apply -f manifests/platform/tls.yaml
 kubectl wait --for=condition=Ready certificate/maas-poc-ca -n cert-manager --timeout=120s
 kubectl wait --for=condition=Ready certificate/maas-api-serving-cert -n odh-ai-gateway-infra --timeout=120s
-ca=$(mktemp); trap 'rm -f "$ca"' EXIT
+ca=$private/ca.crt
 kubectl get secret maas-poc-ca -n cert-manager -o jsonpath='{.data.ca\.crt}' | base64 -d > "$ca"
 kubectl create configmap openshift-service-ca.crt -n odh-ai-gateway-infra --from-file=service-ca.crt="$ca" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
 # Authorino calls maas-api over HTTPS to validate each key, so it must trust that CA.

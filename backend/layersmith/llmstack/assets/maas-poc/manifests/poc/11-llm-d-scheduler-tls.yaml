@@ -1,5 +1,6 @@
 # llm-d's endpoint picker serves TLS with its own certificate, and Istio connects in clear text unless told
 # otherwise. Without this rule every model call ends in HTTP 500. One rule per model.
+# NOT FOR PRODUCTION: KServe generates a self-signed certificate here, so its identity is not verified.
 apiVersion: networking.istio.io/v1
 kind: DestinationRule
 metadata:
