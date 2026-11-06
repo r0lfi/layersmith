@@ -248,13 +248,34 @@ block as unproven. Afterwards, update with `setup.sh --no-firewall`.
 The playbook validates on the controller, backs up the firewall, arms a rollback
 timer (5 minutes), loads the rules, and confirms only when a **new** SSH
 connection works. Then it tests, again after a reload and (with the option above)
-after a reboot. A blocked connection passes only with evidence from this host's
-firewall: its deny counter or a `LAYERSMITH-EGRESS` log line. No route is a warning, not
-proof. Reports are fetched to `./reports/<host>/`.
+after a reboot. A blocked connection passes only when its own packets were counted
+before this host's firewall and not after it (a temporary table `lsag_evidence`,
+counters only). The deny rule's counter is no proof, because it also counts other
+processes' traffic. No route is a warning. Packets that get past this firewall are a
+failure, whatever stopped them later. Reports are fetched to `./reports/<host>/`.
+
+With firewalld, published container ports are handled by a table of their own,
+`layersmith_airgap_inbound` (`layersmith-airgap-inbound.service`): firewalld accepts
+every DNAT connection before its policies, so the `ingress` rules for containers
+would have no effect there. Without a matching rule a published port is closed. The
+test checks that the table is loaded, but it cannot test inbound from another machine:
+try `curl` from a listed and an unlisted client yourself.
+
+Netavark trusts a normal network's subnet in firewalld but not an internal one's, so
+containers on an internal network cannot look up each other's names while firewalld
+runs. The stack's policy has `I-STACK-DNS` for this. Without the profile, a Podman
+stack on a firewalld host needs the same opening.
 
 Limits: the test's container checks use Podman, so containers on Docker are not
-tested. The stack's internal network is not listed because it has no route out. The startup
-test restarts Open WebUI and the router, so run it outside working hours.
+tested. The stack's internal network is declared with `mode: internal` and not probed, because it
+has no route out (the test checks that). The startup test restarts Open WebUI and the router, so
+run it outside working hours.
+
+Run for real on an AlmaLinux 10 VM with firewalld and rootful and rootless Podman, at first load, after a
+reload and after a reboot: every IPv4 block proven, published ports open only to listed clients, container
+names on normal and internal networks. **Not** run: IPv6 to the internet (that VM has no IPv6 default route,
+so these are warnings; the IPv6 deny itself was proven against one internal address), the nftables backend
+on a real host, the rollback firing, and a real stack on a GPU server.
 
 ## Kubernetes / OpenShift
 

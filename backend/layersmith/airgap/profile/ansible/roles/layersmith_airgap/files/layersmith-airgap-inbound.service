@@ -1,0 +1,16 @@
+[Unit]
+Description=LayerSmith AIRGAP-STRICT rules for published container ports
+Documentation=file:/etc/layersmith-airgap/docs/FIREWALL-RULES.md
+DefaultDependencies=no
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+ConditionPathExists=/etc/layersmith-airgap/inbound.nft
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/layersmith-airgap/inbound.nft
+
+[Install]
+WantedBy=sysinit.target

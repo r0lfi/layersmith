@@ -18,7 +18,7 @@ rootless containers), logs and counts what it denies, and a test proves it.
 
 An {{ p.profile }} deployment is approved only when a test report from the target host shows:
 
-1. unauthorised egress blocked **with firewall evidence** (counter or log line), not just a failed connection;
+1. unauthorised egress blocked **with firewall evidence** (the attempt's own packets counted before this host's firewall and not after it), not just a failed connection;
 2. the blocks documented in the local log;
 3. the approved internal connections working;
 4. rootful and rootless container networks tested;

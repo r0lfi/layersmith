@@ -187,8 +187,11 @@ def firewall_files(policy: dict) -> dict[str, str]:
     """The firewall files the role installs, as they will be on the target."""
     p = normalized(policy)
     if p["backend"] == "firewalld":
-        return {f"firewalld/policies/{name}.xml": render_template(f"firewalld/{name}.xml.j2", policy)
-                for name in ("layersmith-airgap-admin", "layersmith-airgap-host-egress", "layersmith-airgap-forward")}
+        files = {f"firewalld/policies/{name}.xml": render_template(f"firewalld/{name}.xml.j2", policy)
+                 for name in ("layersmith-airgap-admin", "layersmith-airgap-host-egress", "layersmith-airgap-forward")}
+        files["firewalld/layersmith-airgap-inbound.nft"] = render_template(
+            "firewalld/layersmith-airgap-inbound.nft.j2", policy)
+        return files
     return {"nftables/layersmith-airgap.nft": render_template("nftables/layersmith-airgap.nft.j2", policy)}
 
 

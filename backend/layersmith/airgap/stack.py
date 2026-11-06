@@ -200,12 +200,13 @@ def network_policy(recipe: dict, policy: Policy) -> tuple[dict, list[str]]:
 
     Only the server knows the admin networks and the subnets the runtime gave the stack's networks. Those
     stay empty, so the role refuses the policy and names them, rather than guess at a firewall rule.
-    The internal network has no route out and is not listed: the test's internal DNS check would fail there.
+    The internal network has no route out, so it is declared but not probed: the test checks that it has none.
     """
     name = recipe["name"]
     runtime = recipe["runtime"]
     podman = runtime == "podman"
     public = f"{name}-public" if podman else f"{name}_public"
+    internal = f"{name}-internal" if podman else f"{name}_internal"
     inspect = ("podman network inspect {} --format '{{{{range .Subnets}}}}{{{{.Subnet}}}} {{{{end}}}}'" if podman
                else "docker network inspect {} --format '{{{{range .IPAM.Config}}}}{{{{.Subnet}}}} {{{{end}}}}'")
     notes = [
@@ -215,13 +216,21 @@ def network_policy(recipe: dict, policy: Policy) -> tuple[dict, list[str]]:
     clients = [str(net) for net in policy.client_networks()]
     if not clients:
         notes.append("I-WEBUI sources: the networks that may open Open WebUI.")
-    if not podman:
+    if podman:
+        notes.append(f"I-STACK-DNS sources: the subnet of {internal}: {inspect.format(internal)}")
+    else:
         notes.append("The test runs its container checks with Podman: containers on Docker are not tested.")
     ingress = [{"id": "I-WEBUI", "purpose": "Open WebUI from the client networks", "to": "containers",
                 "sources": clients, "destination": [], "protocol": "tcp", "ports": [8080]}]
+    if podman:
+        # Netavark trusts a normal network's subnet in firewalld, not an internal one's: without this,
+        # firewalld rejects the containers' lookups of each other's names (router, envoy) on the gateway.
+        ingress += [{"id": f"I-STACK-DNS{suffix}", "purpose": f"container names on {internal}", "to": "host",
+                     "sources": [], "protocol": proto, "ports": [53]} for suffix, proto in (("", "udp"), ("-TCP", "tcp"))]
     tests = {"startup_containers": [f"{name}-open-webui", f"{name}-router"] if podman else []}
     built = profile.from_settings(policy, deployment=name, ingress=ingress, tests=tests, notes=notes,
-                                  container_networks=[{"name": public, "mode": "rootful", "subnet": ""}])
+                                  container_networks=[{"name": public, "mode": "rootful", "subnet": ""},
+                                                      {"name": internal, "mode": "internal"}])
     return built, notes
 
 

@@ -116,7 +116,9 @@ def _all_rule_addresses(root) -> set[str]:
 
 def test_no_firewalld_rule_opens_everything():
     files = profile.firewall_files(policy())
-    for text in files.values():
+    for name, text in files.items():
+        if not name.endswith(".xml"):
+            continue
         addresses = _all_rule_addresses(ET.fromstring(text))
         assert not addresses & {"0.0.0.0/0", "::/0"}
 
@@ -130,6 +132,43 @@ def test_admin_policy_accepts_ssh_only_from_the_admin_networks():
 def test_every_egress_rule_appears_in_the_host_egress_policy():
     text = profile.firewall_files(policy())["firewalld/policies/layersmith-airgap-host-egress.xml"]
     assert "10.0.0.10" in text and "E-MODELS" in text
+
+
+def _nft_ok(text: str) -> None:
+    if not (shutil.which("nft") and shutil.which("unshare")):
+        pytest.skip("nft/unshare not installed")
+    ok, message = nft_firewall.check(text)
+    if "Operation not permitted" in message:
+        pytest.skip("user namespaces are not available here")
+    assert ok, message + "\n" + text
+
+
+def _with_published_port() -> dict:
+    return policy(ingress=[{"id": "I-UI", "purpose": "web UI", "to": "containers", "sources": ["10.1.0.0/24", "fd00:1::/64"],
+                            "destination": ["10.89.0.0/24"], "protocol": "tcp", "ports": [8080, "9000-9010"]}])
+
+
+def test_published_ports_are_closed_unless_listed_because_firewalld_accepts_dnat_first():
+    """2026-11-05 on a real host: `ct status dnat accept` comes before every firewalld policy."""
+    text = profile.firewall_files(_with_published_port())["firewalld/layersmith-airgap-inbound.nft"]
+    _nft_ok(text)
+    assert "ip saddr 10.1.0.0/24 ip daddr 10.89.0.0/24 tcp dport 8080 accept" in text
+    assert "tcp dport 9000-9010 accept" in text
+    assert "fd00:1::/64 ip daddr" not in text                      # never mixes families
+    assert text.index("accept\n        limit rate") < text.index('counter drop comment "LS-I-DENY"')
+    assert text.count("ct status dnat jump inbound") == 2
+
+
+def test_with_no_ingress_every_published_port_is_dropped():
+    text = profile.firewall_files(policy())["firewalld/layersmith-airgap-inbound.nft"]
+    _nft_ok(text)
+    assert "saddr" not in text and 'counter drop comment "LS-I-DENY"' in text
+
+
+def test_rollback_restores_or_removes_the_rules_for_published_ports():
+    text = (ROLE / "files" / "layersmith-airgap-rollback").read_text(encoding="utf-8")
+    assert "nft delete table inet layersmith_airgap_inbound" in text and 'tar -xpf "$backup" -C / "$inbound"' in text
+    assert "systemctl disable layersmith-airgap-inbound.service" in text
 
 
 def test_nftables_backend_is_accepted_by_nft():
@@ -200,16 +239,27 @@ def test_a_completed_stack_policy_is_accepted_and_opens_only_the_web_ui():
     built["admin_networks"] = ["10.0.0.5/32"]
     built["container_networks"][0]["subnet"] = "10.89.7.0/24"
     built["ingress"][0]["destination"] = ["10.89.7.0/24"]
+    built["ingress"][1]["sources"] = built["ingress"][2]["sources"] = ["10.89.8.0/24"]
     assert profile.check(built)[0] == []
-    forward = profile.firewall_files(built)["firewalld/policies/layersmith-airgap-forward.xml"]
-    assert 'source address="10.1.0.0/24"' in forward and 'destination address="10.89.7.0/24"' in forward
-    assert 'port="8080"' in forward
+    files = profile.firewall_files(built)
+    inbound = files["firewalld/layersmith-airgap-inbound.nft"]
+    assert "ip saddr 10.1.0.0/24 ip daddr 10.89.7.0/24 tcp dport 8080 accept" in inbound
+    admin = files["firewalld/policies/layersmith-airgap-admin.xml"]
+    assert 'source address="10.89.8.0/24"' in admin and 'port="53" protocol="udp"' in admin
 
 
-def test_the_stack_policy_names_the_published_network_and_not_the_internal_one():
+def test_docker_needs_no_rule_for_container_names():
+    built, _ = stack.network_policy(_stack("docker"), CLIENTS)
+    assert [e["id"] for e in built["ingress"]] == ["I-WEBUI"]
+
+
+def test_the_stack_policy_probes_the_published_network_and_declares_the_internal_one():
     recipe = _stack()
     built, _ = stack.network_policy(recipe, CLIENTS)
-    assert [n["name"] for n in built["container_networks"]] == [f"{recipe['name']}-public"]
+    assert {n["name"]: n["mode"] for n in built["container_networks"]} == {f"{recipe['name']}-public": "rootful",
+                                                                          f"{recipe['name']}-internal": "internal"}
+    assert profile.check({**built, "admin_networks": ["10.0.0.5/32"]})[0]               # still refused, but
+    assert not [e for e in profile.check(built)[0] if "container_networks[1]" in e]     # not for the internal one
     assert built["tests"]["startup_containers"] == [f"{recipe['name']}-open-webui", f"{recipe['name']}-router"]
     docker, notes = stack.network_policy(_stack("docker"), CLIENTS)
     assert docker["container_networks"][0]["name"] == f"{recipe['name']}_public"
@@ -297,6 +347,56 @@ def test_different_rules_are_a_difference(tmp_path):
                                                 (" (disabled)", False), ("", False)])
 def test_policy_active_reads_the_attributes(tmp_path, attributes, active):
     assert (_policy_check(tmp_path, "policy_active", RUNNING_ATTRS=attributes) == 0) is active
+
+
+@pytest.mark.parametrize("actual, first, last, result, text", [
+    ("TIMEOUT", "3", "0", "PASS", "blocked on this host"),
+    ("REFUSED", "1", "0", "PASS", "blocked on this host"),
+    ("TIMEOUT", "3", "3", "FAIL", "passed this host's firewall"),      # stopped by something further on
+    ("TIMEOUT", "0", "0", "FAIL", "no packet was seen"),
+    ("NO-ROUTE:Network is unreachable", "0", "0", "WARN", "not exercised"),
+    ("NO-ROUTE:x", "2", "0", "PASS", "blocked on this host"),
+    ("CONNECTED", "1", "1", "FAIL", "egress is open"),
+    ("HTTP:200", "0", "0", "FAIL", "egress is open"),
+    ("DNS-FAIL", "0", "0", "PASS", "not firewall evidence"),
+    ("TIMEOUT", "", "", "INCOMPLETE", "could not be read"),
+])
+def test_a_block_counts_only_with_the_probes_own_packets(actual, first, last, result, text):
+    """2026-11-05: chrony's blocked NTP grew the shared deny counter, so 'no route' probes passed as blocked."""
+    script = f"{_shell_function('blocked_verdict')}\nblocked_verdict \"$1\" \"$2\" \"$3\""
+    run = subprocess.run(["bash", "-c", script, "bash", actual, first, last], capture_output=True, text=True)
+    got, evidence = run.stdout.rstrip("\n").split("\t")
+    assert got == result and text in evidence
+
+
+def test_evidence_counters_sit_around_every_firewall_and_never_decide():
+    text = TEST_SCRIPT.read_text(encoding="utf-8")
+    table = text[text.index("table inet $EVIDENCE_TABLE {"):text.index("EOF\n}\n\nevidence_arm")]
+    assert table.count("priority -400") == 2 and table.count("priority 400") == 2
+    assert table.count("policy accept") == 4 and "drop" not in table and "reject" not in table
+    assert 'nft delete table inet "$EVIDENCE_TABLE"' in _shell_function("cleanup")
+
+
+def test_an_internal_network_is_declared_but_not_probed():
+    text = TEST_SCRIPT.read_text(encoding="utf-8")
+    main = text[text.index("# ------------------------------------------------------------------- main"):]
+    assert '[ "$mode" = internal ] && continue' in main
+    assert "declared internal, but containers on it can route out" in _shell_function("network_inventory")
+    assert profile.check(policy(container_networks=[{"name": "i", "mode": "internal"}])) == ([], [])
+
+
+def test_no_route_on_the_host_is_not_a_failure_when_no_packet_was_seen():
+    """pasta answers for itself: TIMEOUT or REFUSED inside, nothing leaves, the rule is not exercised."""
+    function = _shell_function("expect_blocked")
+    assert '! ip route get "$addr"' in function and 'actual="NO-ROUTE:no route on the host"' in function
+    assert function.index("ip route get") < function.index("blocked_verdict")
+
+
+def test_tags_reach_the_included_tasks():
+    """Tags on a plain include_tasks stop at the include: --tags test ran no test, --tags apply loaded nothing."""
+    main = yaml.safe_load((ROLE / "tasks" / "main.yml").read_text(encoding="utf-8"))
+    includes = [t["ansible.builtin.include_tasks"] for t in main if "ansible.builtin.include_tasks" in t]
+    assert len(includes) == 4 and all(i["apply"]["tags"] for i in includes)
 
 
 def test_a_stopped_rollback_timer_is_not_taken_for_a_pending_one():

@@ -16,6 +16,16 @@ if tar -tf "$backup" | grep -q '^etc/firewalld/'; then
     fi
     restorecon -R /etc/firewalld 2>/dev/null || true
     systemctl restart firewalld
+    # The rules for published ports: as they were, or gone if there were none.
+    inbound=etc/layersmith-airgap/inbound.nft
+    if tar -tf "$backup" | grep -qx "$inbound"; then
+        tar -xpf "$backup" -C / "$inbound"
+        nft -f "/$inbound"
+    else
+        systemctl disable layersmith-airgap-inbound.service 2>/dev/null || true
+        rm -f "/$inbound"
+        nft delete table inet layersmith_airgap_inbound 2>/dev/null || true
+    fi
 else
     rm -f /etc/nftables/layersmith-airgap.nft
     tar -xpf "$backup" -C /

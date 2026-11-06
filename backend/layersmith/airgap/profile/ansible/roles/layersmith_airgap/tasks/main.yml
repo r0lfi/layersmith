@@ -102,20 +102,32 @@
   tags: [apply, test]
 
 - name: Firewall | firewalld
-  ansible.builtin.include_tasks: firewalld.yml
+  ansible.builtin.include_tasks:
+    file: firewalld.yml
+    apply:
+      tags: [apply]
   when: lsag.backend == 'firewalld'
   tags: [apply]
 
 - name: Firewall | nftables
-  ansible.builtin.include_tasks: nftables.yml
+  ansible.builtin.include_tasks:
+    file: nftables.yml
+    apply:
+      tags: [apply]
   when: lsag.backend == 'nftables'
   tags: [apply]
 
 - name: Logging
-  ansible.builtin.include_tasks: logging.yml
+  ansible.builtin.include_tasks:
+    file: logging.yml
+    apply:
+      tags: [apply, logging]
   tags: [apply, logging]
 
 - name: Test
-  ansible.builtin.include_tasks: test.yml
+  ansible.builtin.include_tasks:
+    file: test.yml
+    apply:
+      tags: [apply, test]
   when: not ansible_check_mode
   tags: [apply, test]

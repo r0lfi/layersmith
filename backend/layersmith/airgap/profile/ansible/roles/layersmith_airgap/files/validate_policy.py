@@ -192,8 +192,8 @@ def validate(policy: dict) -> Report:
         if not NAME_RE.match(str(net.get("name", ""))) or net.get("name") in names:
             rep.error(f"{where}: name missing, not valid or used twice.")
         names.add(net.get("name"))
-        if net.get("mode", "rootful") not in ("rootful", "rootless"):
-            rep.error(f"{where}: mode must be rootful or rootless.")
+        if net.get("mode", "rootful") not in ("rootful", "rootless", "internal"):
+            rep.error(f"{where}: mode must be rootful, rootless or internal (no route out: declared, not probed).")
         if net.get("mode") == "rootless" and not USER_RE.match(str(net.get("user", ""))):
             rep.error(f"{where}: a rootless network needs the user that owns it.")
         for key in ("subnet", "subnet6"):

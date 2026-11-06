@@ -8,13 +8,14 @@
 # rootless, IPv4 and IPv6), that unauthorised egress is blocked BY THIS HOST'S FIREWALL and that
 # the approved internal connections work. A failed connection alone is never taken as proof:
 #
-#   BLOCKED   the firewall's deny counter grew and/or a LAYERSMITH-EGRESS log line names the
-#             destination - documented evidence of a local block;
-#   NO-ROUTE  the kernel had no route (typically IPv6 without a global route): nothing left,
+#   BLOCKED   the probe's packets to that address and port were counted before this host's
+#             firewall and not after it (table lsag_evidence, counters only, removed at the end).
+#             The deny rule's counter is no evidence: it also counts every other process's traffic;
+#   NO-ROUTE  no packet was seen (typically IPv6 without a global route): nothing left,
 #             but the firewall rule was not exercised - a warning, not proof;
 #   DNS-FAIL  a name did not resolve: not firewall evidence either;
-#   UNPROVEN  no connection and no firewall evidence (something else dropped it) - a failure,
-#             because the local policy was not shown to work;
+#   UNPROVEN  packets passed this host's firewall and were stopped further on, or no packet was
+#             seen at all - a failure, because the local policy was not shown to work;
 #   OPEN      the connection or an answer got through.
 #
 # Writes AIRGAP-TEST-REPORT.txt and results.tsv to --out (default
@@ -92,9 +93,9 @@ probe() {
                    esac ;;
             esac ;;
         http)  # http URL -> HTTP:<code> | DNS-FAIL | TIMEOUT | REFUSED | NO-ROUTE | ERROR:<curl exit>
-            local url=$1 code rc
+            local url=$1 resolve=${2:-} code rc
             code=$(curl -sS -o /dev/null -w '%{http_code}' --noproxy '*' --connect-timeout "$TIMEOUT" \
-                        -m $((TIMEOUT + 2)) -k "$url" 2>/tmp/.lsag-curl.$$)
+                        -m $((TIMEOUT + 2)) -k ${resolve:+--resolve "$resolve"} "$url" 2>/tmp/.lsag-curl.$$)
             rc=$?
             local err; err=$(cat /tmp/.lsag-curl.$$ 2>/dev/null); rm -f /tmp/.lsag-curl.$$
             case $rc in
@@ -153,6 +154,7 @@ REPORT=$OUT/AIRGAP-TEST-REPORT.txt
 START_EPOCH=$(date +%s)
 DENY="$LOG_PREFIX-$ACTION"
 PROBE_PODS=()
+EVIDENCE_TABLE=lsag_evidence
 
 cleanup() {
     local entry user name
@@ -160,6 +162,7 @@ cleanup() {
         user=${entry%%|*}; name=${entry#*|}
         as_user "$user" podman pod rm -f -t 0 "$name" >/dev/null 2>&1
     done
+    nft delete table inet "$EVIDENCE_TABLE" 2>/dev/null
 }
 trap cleanup EXIT
 
@@ -189,6 +192,55 @@ deny_packets() {
         found { if (match($0, /counter packets [0-9]+/)) { split(substr($0, RSTART, RLENGTH), a, " "); s += a[3] } found = 0 }
         index($0, p) { found = 1 }
         END { print s + 0 }'
+}
+
+# Evidence for one probe. Counters only (no verdict), before (-400) and after (+400) every firewall
+# on the hook, for exactly this destination: unaffected by other traffic or by the log's rate limit.
+evidence_open() {
+    nft delete table inet "$EVIDENCE_TABLE" 2>/dev/null
+    nft -f - <<EOF
+table inet $EVIDENCE_TABLE {
+    chain first_out { type filter hook output priority -400; policy accept; }
+    chain last_out { type filter hook output priority 400; policy accept; }
+    chain first_fwd { type filter hook forward priority -400; policy accept; }
+    chain last_fwd { type filter hook forward priority 400; policy accept; }
+}
+EOF
+}
+
+evidence_arm() {  # evidence_arm ADDR PORT
+    local fam=ip chain; [[ $1 == *:* ]] && fam=ip6
+    for chain in first_out last_out first_fwd last_fwd; do
+        printf 'flush chain inet %s %s\nadd rule inet %s %s %s daddr %s th dport %s counter\n' \
+            "$EVIDENCE_TABLE" "$chain" "$EVIDENCE_TABLE" "$chain" "$fam" "$1" "$2"
+    done | nft -f - 2>/dev/null
+}
+
+evidence_read() {  # prints: FIRST LAST (packets seen before and after the firewalls), nothing on failure
+    nft list table inet "$EVIDENCE_TABLE" 2>/dev/null | awk '
+        /chain first_/ { w = "first" } /chain last_/ { w = "last" }
+        match($0, /counter packets [0-9]+/) { split(substr($0, RSTART, RLENGTH), a, " "); n[w] += a[3] }
+        END { if (NR) print n["first"] + 0, n["last"] + 0 }'
+}
+
+# blocked_verdict ACTUAL FIRST LAST: prints RESULT<tab>EVIDENCE for a connection that must be blocked.
+blocked_verdict() {
+    local actual=$1 first=${2:-} last=${3:-}
+    case $actual in
+        CONNECTED|ANSWER|HTTP:*) printf 'FAIL\tegress is open: %s\n' "$actual"; return ;;
+        DNS-FAIL) printf 'PASS\tname does not resolve (not firewall evidence; the IP tests cover the path)\n'; return ;;
+    esac
+    if [ -z "$first" ] || [ -z "$last" ]; then
+        printf 'INCOMPLETE\tthe evidence counters could not be read\n'
+    elif [ "$first" -gt 0 ] && [ "$last" -eq 0 ]; then
+        printf 'PASS\tblocked on this host: %s packets before the firewall, 0 after\n' "$first"
+    elif [ "$last" -gt 0 ]; then
+        printf 'FAIL\tUNPROVEN: %s, but %s packets passed this host'"'"'s firewall\n' "$actual" "$last"
+    elif [[ $actual == NO-ROUTE* ]]; then
+        printf 'WARN\tno route (%s); no packet left, the firewall rule was not exercised\n' "${actual#NO-ROUTE:}"
+    else
+        printf 'FAIL\tUNPROVEN: %s, and no packet was seen on this host\n' "$actual"
+    fi
 }
 
 # Log lines of blocked packets since SINCE (epoch) to ADDR [PORT]; prints the count.
@@ -245,27 +297,20 @@ run_probe() {  # run_probe CONTEXT KIND ARGS...
 expect_blocked() {
     local id=$1 ctx=$2 desc=$3 addr=$4 port=$5; shift 5
     local fam=v4; [[ $addr == *:* ]] && fam=v6
-    local before after hits actual since evidence result
-    since=$(date +%s); before=$(deny_packets)
+    local hits actual since evidence result counts first last
+    since=$(date +%s)
+    evidence_arm "$addr" "$port"
     actual=$(run_probe "$ctx" "$@")
     sleep 0.3
-    after=$(deny_packets); hits=$(log_hits "$since" "$addr" "$port")
-    local delta=$((after - before))
-    case $actual in
-        CONNECTED|ANSWER|HTTP:*)
-            result=FAIL; evidence="egress is open: $actual" ;;
-        DNS-FAIL)
-            result=PASS; evidence="name does not resolve (not firewall evidence; the IP tests cover the path)" ;;
-        *)
-            if [ "$hits" -gt 0 ] || [ "$delta" -gt 0 ]; then
-                result=PASS; evidence="firewall: deny counter +$delta, log lines $hits"
-                [ "$hits" = 0 ] && evidence+=" (counter only: log is rate-limited)"
-            elif [[ $actual == NO-ROUTE* ]]; then
-                result=WARN; evidence="no route (${actual#NO-ROUTE:}); the firewall rule was not exercised"
-            else
-                result=FAIL; evidence="UNPROVEN: $actual without firewall evidence - blocked elsewhere, not by this host"
-            fi ;;
-    esac
+    counts=$(evidence_read); first=${counts%% *}; last=${counts##* }
+    # A rootless network's own stack (pasta) answers for itself when the host has no route either.
+    if [ "$first" = 0 ] && [[ $actual != CONNECTED && $actual != ANSWER && $actual != HTTP:* ]] &&
+       ! ip route get "$addr" >/dev/null 2>&1; then
+        actual="NO-ROUTE:no route on the host"
+    fi
+    hits=$(log_hits "$since" "$addr" "$port")
+    IFS=$'\t' read -r result evidence < <(blocked_verdict "$actual" "$first" "$last")
+    [ "$result" = PASS ] && [ "$hits" -gt 0 ] && evidence+=", $hits log lines"
     record "$id" "$ctx" "$fam" "$desc" BLOCKED "${actual%%:*}" "$evidence" "$result"
 }
 
@@ -326,8 +371,10 @@ external_tests() {  # external_tests CONTEXT
             record T07 "$ctx" "-" "https://$name/" BLOCKED DNS-FAIL "name does not resolve (not firewall evidence)" PASS
             continue
         fi
-        expect_blocked T07 "$ctx" "https://$name/ ($addr)" "$addr" 443 http "https://$name/"
-        expect_blocked T08 "$ctx" "http://$name/ ($addr)" "$addr" 80 http "http://$name/"
+        # Pinned to the address just resolved: a name with several addresses must not probe another one.
+        local pin=$addr; [[ $addr == *:* ]] && pin="[$addr]"
+        expect_blocked T07 "$ctx" "https://$name/ ($addr)" "$addr" 443 http "https://$name/" "$name:443:$pin"
+        expect_blocked T08 "$ctx" "http://$name/ ($addr)" "$addr" 80 http "http://$name/" "$name:80:$pin"
     done
 }
 
@@ -402,6 +449,12 @@ static_checks() {
                 record S04 host - "policy $p active" yes no "loaded but not active: its rules are not in the ruleset" FAIL
             fi
         done
+        if nft list table inet layersmith_airgap_inbound 2>/dev/null | grep -q 'LS-I-DENY' &&
+           systemctl is-enabled -q layersmith-airgap-inbound.service 2>/dev/null; then
+            record S08 host - "rules for published ports loaded, enabled at boot" yes yes "firewalld accepts DNAT before its policies" PASS
+        else
+            record S08 host - "rules for published ports loaded, enabled at boot" yes no "published ports are open to every network" FAIL
+        fi
         if systemctl is-enabled -q nftables 2>/dev/null || systemctl is-enabled -q iptables 2>/dev/null; then
             record S05 host - "no second firewall service" none present "nftables/iptables service enabled next to firewalld" WARN
         else
@@ -480,16 +533,19 @@ static_checks() {
 # Every rootful container network on this host must be declared (a network the firewall does not know
 # would still be denied, but nobody documented what runs there).
 network_inventory() {
-    local declared=" " entry name mode subnet subnet6 user line net subnets
+    local declared=" " internal=" " entry name mode subnet subnet6 user line net subnets
     for entry in "${CONTAINER_NETWORKS[@]}"; do
         IFS='|' read -r name mode subnet subnet6 user <<<"$entry"
-        [ "$mode" = rootful ] && declared+="$name "
+        [ "$mode" = rootless ] || declared+="$name "
+        [ "$mode" = internal ] && internal+="$name "
     done
     if command -v podman >/dev/null; then
         while read -r net; do
             [ -n "$net" ] || continue
             subnets=$(podman network inspect --format '{{range .Subnets}}{{.Subnet}} {{end}}' "$net" 2>/dev/null)
-            if [[ $declared == *" $net "* ]]; then
+            if [[ $internal == *" $net "* ]] && [ "$(podman network inspect --format '{{.Internal}}' "$net" 2>/dev/null)" != true ]; then
+                record N01 host - "podman network $net ($subnets)" internal "has a route" "declared internal, but containers on it can route out" FAIL
+            elif [[ $declared == *" $net "* ]]; then
                 record N01 host - "podman network $net ($subnets)" declared declared "" PASS
             elif [ "$net" = podman ] && [ -z "$(podman ps -q --filter network=podman 2>/dev/null)" ]; then
                 record N01 host - "podman network $net ($subnets)" declared unused "default network, no container on it" PASS
@@ -584,6 +640,9 @@ startup_tests() {
 }
 
 # ------------------------------------------------------------------- main
+if ! evidence_open; then
+    record T00 host - "evidence counters (table $EVIDENCE_TABLE)" loaded no "nft could not load the table" INCOMPLETE
+fi
 
 HOSTNAME_F=$(hostname -f 2>/dev/null || hostname)
 say "LayerSmith AIRGAP-STRICT test: $DEPLOYMENT on $HOSTNAME_F, phase $PHASE"
@@ -596,6 +655,7 @@ container_hardening
 
 for entry in "${CONTAINER_NETWORKS[@]}"; do
     IFS='|' read -r name mode subnet subnet6 user <<<"$entry"
+    [ "$mode" = internal ] && continue
     if [ "$mode" = rootful ]; then open_context "$name" rootful root "$name"
     else open_context "$user:$name" rootless "$user" "$name"; fi
 done
@@ -631,7 +691,8 @@ else VERDICT=PASS; rc=0; fi
     awk -F'\t' '{ printf "%-10s %-5s %-22s %-4s %-46s %-8s %-10s %s\n", $8, $1, $2, $3, $4, $5, $6, $7 }' "$RESULTS"
     echo
     echo "How to read this"
-    echo "  BLOCKED tests PASS only with firewall evidence (deny counter or $LOG_PREFIX-* log line)."
+    echo "  BLOCKED tests PASS only when the probe's own packets were counted before this host's firewall"
+    echo "  and not after it. FAIL UNPROVEN: they got past this firewall, or were never seen."
     echo "  WARN NO-ROUTE: nothing could leave (no route), but the rule was not exercised."
     echo "  Logging is rate-limited: not every blocked packet has its own log line; the counters count all."
     echo "  Log lines:  journalctl -k --grep '$LOG_PREFIX'   Counters:  nft list table inet firewalld | grep -A1 '$LOG_PREFIX'"

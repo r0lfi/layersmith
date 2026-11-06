@@ -1,0 +1,41 @@
+{% import 'macros.j2' as m with context %}
+{% set p = lsag %}
+{% set units = {'s': 'second', 'm': 'minute', 'h': 'hour', 'd': 'day'} %}
+{% set rate = p.log_rate.split('/')[0] ~ '/' ~ units[p.log_rate.split('/')[1]] %}
+{% set level = {'warning': 'warn', 'error': 'err'}.get(p.log_level, p.log_level) %}
+{% set verdict = 'reject with icmpx admin-prohibited' if p.egress_action == 'reject' else 'drop' %}
+{% macro allowed() -%}
+{% for e in p.ingress if e.to == 'containers' %}
+        # {{ e.id }}: {{ e.purpose }}
+{% for dest in e.destination %}
+{% set f = 'ip6' if ':' in dest else 'ip' %}
+{% for src in e.sources if ('ip6' if ':' in src else 'ip') == f %}
+{% for port in (e.ports if e.protocol in ['tcp', 'udp', 'sctp'] else ['']) %}
+        {{ f }} saddr {{ src }} {{ f }} daddr {{ dest }} {% if port %}{{ e.protocol }} dport {{ port }} {% endif %}accept
+{% endfor %}
+{% endfor %}
+{% endfor %}
+{% endfor %}
+{%- endmacro %}
+#!/usr/sbin/nft -f
+# LayerSmith {{ p.profile }} {{ p.deployment }}: managed file, changes are overwritten. Source: airgap-policy.yml.
+# firewalld accepts every DNAT connection (ct status dnat accept) before its policies, so published
+# container ports never reach them. This table holds the ingress rules for those connections: a drop
+# in any base chain on a hook is final. Loaded by layersmith-airgap-inbound.service.
+table inet layersmith_airgap_inbound
+delete table inet layersmith_airgap_inbound
+table inet layersmith_airgap_inbound {
+    chain inbound {
+        ct state established,related accept
+{{ allowed() }}        limit rate {{ rate }} log prefix "{{ m.prefix(p, 'LS-I-DENY', 'inbound') }}" level {{ level }}
+        counter {{ verdict }} comment "LS-I-DENY"
+    }
+    chain forward {
+        type filter hook forward priority filter - 10; policy accept;
+        ct status dnat jump inbound
+    }
+    chain input {
+        type filter hook input priority filter - 10; policy accept;
+        ct status dnat jump inbound
+    }
+}

@@ -4,7 +4,7 @@
 <!-- LayerSmith {{ p.profile }} {{ p.deployment }}: managed file, changes are overwritten. Source: airgap-policy.yml -->
 <policy target="{{ 'REJECT' if p.egress_action == 'reject' else 'DROP' }}" priority="-900">
   <short>layersmith-airgap-forward</short>
-  <description>{{ p.profile }}: default deny for every new forwarded connection (rootful containers of every runtime, between networks, inbound after DNAT). Replies are accepted by firewalld before policies. The rest is logged with {{ p.log_prefix }}-{{ p._action }} rid:LS-F-DENY.</description>
+  <description>{{ p.profile }}: default deny for every new forwarded connection (rootful containers of every runtime, between networks). firewalld accepts DNAT connections before this policy: published ports are handled by layersmith-airgap-inbound.nft. Replies are accepted by firewalld before policies. The rest is logged with {{ p.log_prefix }}-{{ p._action }} rid:LS-F-DENY.</description>
   <ingress-zone name="ANY"/>
   <egress-zone name="ANY"/>
 {% for e in p._egress_rules if 'containers' in e['from'] %}

@@ -28,6 +28,12 @@
   loop: [layersmith-airgap-admin, layersmith-airgap-host-egress, layersmith-airgap-forward]
   register: lsag_fw_render
 
+- name: firewalld | render the rules for published ports (staging)
+  ansible.builtin.template:
+    src: firewalld/layersmith-airgap-inbound.nft.j2
+    dest: "{{ lsag_state_dir }}/staging/inbound.nft"
+    mode: "0644"
+
 - name: firewalld | what is loaded now
   check_mode: false
   ansible.builtin.shell: |
@@ -37,6 +43,9 @@
       firewall-cmd -q --info-policy="$p" >/dev/null 2>&1 || echo "runtime:$p"
     done
     grep -qx 'NftablesCounters=yes' /etc/firewalld/firewalld.conf || echo counters
+    cmp -s "{{ lsag_state_dir }}/staging/inbound.nft" "{{ lsag_etc_dir }}/inbound.nft" || echo file:inbound
+    nft list table inet layersmith_airgap_inbound >/dev/null 2>&1 || echo runtime:inbound
+    systemctl is-enabled -q layersmith-airgap-inbound.service || echo unit:inbound
     {% if lsag.restrict_inbound_ssh %}
     z=$(firewall-cmd --get-default-zone)
     firewall-cmd --permanent --zone="$z" --query-service=ssh >/dev/null && echo ssh-open
@@ -54,7 +63,9 @@
   when: lsag_fw_diff.stdout_lines | length > 0 and not ansible_check_mode
   block:
     - name: firewalld | back up /etc/firewalld
-      ansible.builtin.command: tar -cpf {{ lsag_state_dir }}/backups/firewalld-{{ lsag_stamp }}.tar -C / etc/firewalld
+      ansible.builtin.shell: |
+        cd / && tar -cpf {{ lsag_state_dir }}/backups/firewalld-{{ lsag_stamp }}.tar \
+          etc/firewalld $(ls {{ lsag_etc_dir | regex_replace('^/', '') }}/inbound.nft 2>/dev/null)
       changed_when: true
 
     - name: firewalld | install the policies
@@ -92,6 +103,26 @@
     - name: firewalld | load (reload keeps established connections)
       ansible.builtin.command: firewall-cmd --reload
       changed_when: true
+
+    - name: firewalld | install the rules for published ports
+      ansible.builtin.copy:
+        src: "{{ lsag_state_dir }}/staging/inbound.nft"
+        dest: "{{ lsag_etc_dir }}/inbound.nft"
+        remote_src: true
+        mode: "0600"
+
+    - name: firewalld | their unit
+      ansible.builtin.copy:
+        src: layersmith-airgap-inbound.service
+        dest: /etc/systemd/system/layersmith-airgap-inbound.service
+        mode: "0644"
+
+    - name: firewalld | load them, now and at boot
+      ansible.builtin.systemd:
+        name: layersmith-airgap-inbound.service
+        enabled: true
+        state: restarted
+        daemon_reload: true
 
     - name: firewalld | a NEW connection from the controller must still work
       ansible.builtin.meta: reset_connection
