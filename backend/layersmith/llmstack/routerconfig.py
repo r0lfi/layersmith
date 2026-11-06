@@ -1,4 +1,4 @@
-"""vLLM Semantic Router configuration for an LLM Inference Stack.
+"""vLLM Semantic Router configuration for an AI POC.
 
 One module, two homes: LayerSmith imports it to write the first router
 configuration into the deployment bundle, and the same file is copied into
@@ -408,7 +408,7 @@ def _model_catalog(stack: dict, uses_domain: bool, uses_embedding: bool) -> dict
 
 def render(stack: dict, policy: dict, ready) -> str:
     ready = sorted(set(ready))
-    header = ("# vLLM Semantic Router configuration, written by llmstack-sync (LayerSmith LLM Inference Stack).\n"
+    header = ("# vLLM Semantic Router configuration, written by llmstack-sync (LayerSmith AI POC).\n"
               "# Do not edit: it is regenerated whenever a model becomes ready or stops. Change routing in\n"
               "# routing-policy.yaml and models in stack.yaml instead.\n"
               f"# Ready models: {', '.join(ready) if ready else 'none'}\n")

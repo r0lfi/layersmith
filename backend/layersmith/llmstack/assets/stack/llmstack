@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# llmstack - run the LLM Inference Stack built by LayerSmith (Podman Quadlet or Docker Compose).
+# llmstack - run the AI POC built by LayerSmith (Podman Quadlet or Docker Compose).
 #
 #   llmstack install              Podman: install the Quadlet units (systemd); both: create directories
 #   llmstack up                   start the stack; models that start automatically come up one by one
@@ -31,6 +31,7 @@
 #   llmstack firewall apply       load the air-gap firewall (root; setup.sh does it): internal allowed, internet denied
 #   llmstack firewall status      is it loaded, and the blocked-traffic counters
 #   llmstack firewall show        the ruleset as it would be loaded on this host
+#   llmstack firewall explain     what is allowed and blocked, in plain words (firewall/POLICY.md)
 #   llmstack firewall remove      unload it
 #   llmstack airgap-validate [OPTIONS]   Air-Gap Validation report (bin/airgap-validate --help)
 #   llmstack mirror-images REGISTRY      push the stack's loaded images to an internal registry
@@ -417,11 +418,12 @@ cmd_apply() {
 # ------------------------------------------------------------- air gap
 #
 # The kit carries firewall/airgap.nft.in; the networks are filled in here, on the GPU server, from .env
-# (AIRGAP_*). Containers may reach the internal networks and nothing else; Open WebUI (published port)
-# accepts clients from the client networks only. A systemd unit loads it again at boot.
+# (AIRGAP_*). The server and its containers may reach the internal networks and nothing else; Open WebUI
+# (published port) accepts clients from the client networks only. A systemd unit loads it again at boot.
 
 FW_TEMPLATE=firewall/airgap.nft.in
 FW_LOADED=firewall/airgap.loaded.nft
+FW_POLICY=firewall/POLICY.md
 FW_UNIT=/etc/systemd/system/$NAME-airgap-firewall.service
 fw_table() { sed -n 's/^table inet \([a-z0-9_]*\) {$/\1/p' "$FW_TEMPLATE" | head -1; }
 
@@ -450,7 +452,17 @@ fw_detect() {  # proposals for .env: internal networks and DNS servers of this s
   local resolv=/etc/resolv.conf
   grep -q '^nameserver 127\.0\.0\.53' /etc/resolv.conf 2>/dev/null && [ -f /run/systemd/resolve/resolv.conf ] &&
     resolv=/run/systemd/resolve/resolv.conf
-  DETECT_DNS=$(awk '$1=="nameserver" && $2 !~ /^(127\.|::1$)/ {print $2}' "$resolv" 2>/dev/null | awk '!seen[$0]++' | paste -sd, -)
+  # Only private resolvers: a public one in resolv.conf must not become a way out.
+  local server servers=""
+  for server in $(awk '$1=="nameserver" && $2 !~ /^(127\.|::1$)/ {print $2}' "$resolv" 2>/dev/null | awk '!seen[$0]++'); do
+    if fw_private "$server"; then servers+="${servers:+,}$server"
+    else echo "WARNING: not allowing DNS server $server from $resolv: it is not on a private network" >&2; fi
+  done
+  DETECT_DNS=$servers
+}
+
+fw_private() {  # is this address in RFC 1918 or IPv6 ULA space?
+  [[ "$1" =~ ^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|[fF][cCdD][0-9a-fA-F]{2}:) ]]
 }
 
 env_set() {  # KEY VALUE: set it in .env (in place when the key is there) and in CONF
@@ -477,7 +489,7 @@ fw_values() {  # fill AIRGAP_* from .env, proposing and saving what is missing
   [ -n "$AG_CLIENTS" ] || AG_CLIENTS=$AG_INTERNAL
   AG_DNS=$(conf AIRGAP_DNS_SERVERS '')
   AG_NTP=$(conf AIRGAP_NTP_SERVERS '')
-  AG_EGRESS=$(conf AIRGAP_HOST_EGRESS containers)
+  AG_EGRESS=$(conf AIRGAP_HOST_EGRESS host)
   case "$AG_EGRESS" in containers|host) ;; *) die "AIRGAP_HOST_EGRESS must be containers or host" ;; esac
 }
 
@@ -486,7 +498,8 @@ fw_render() {
   fw_values
   local a4 a6 c4 c6 d4 d6 owner expr=()
   # die in $(...) only leaves the subshell: every list is checked explicitly.
-  a4=$(fw_list 4 "$AG_INTERNAL,$AG_DNS,$AG_NTP") || exit 1; a6=$(fw_list 6 "$AG_INTERNAL,$AG_DNS,$AG_NTP") || exit 1
+  # DNS servers are not in the allowed set: they get port 53 from their own rule, nothing more.
+  a4=$(fw_list 4 "$AG_INTERNAL,$AG_NTP") || exit 1; a6=$(fw_list 6 "$AG_INTERNAL,$AG_NTP") || exit 1
   c4=$(fw_list 4 "$AG_CLIENTS") || exit 1; c6=$(fw_list 6 "$AG_CLIENTS") || exit 1
   d4=$(fw_list 4 "$AG_DNS") || exit 1; d6=$(fw_list 6 "$AG_DNS") || exit 1
   [ -n "$a4$a6" ] || die "AIRGAP_INTERNAL_CIDRS is empty: nothing internal would be reachable"
@@ -506,11 +519,92 @@ fw_render() {
 }
 
 fw_summary() {
-  echo "    internal networks (containers may reach): $AG_INTERNAL"
+  echo "    internal networks (allowed destinations): $AG_INTERNAL"
   echo "    clients of Open WebUI (port $WEBUI_PORT):   ${CONF[AIRGAP_CLIENT_CIDRS]:-every internal network}"
   echo "    DNS servers:                              ${AG_DNS:-none (containers resolve only each other)}"
-  echo "    host egress:                              $AG_EGRESS"
+  echo "    covers:                                   $(fw_scope)"
   echo "    everything else, IPv4 and IPv6: blocked. Change these in $STACK_DIR/.env (AIRGAP_*)."
+}
+
+fw_scope() {
+  if [ "$AG_EGRESS" = host ]; then echo "this whole server and every container on it"; else echo "the stack's containers only"; fi
+}
+
+fw_policy() {  # the policy in plain words, from the values actually in use
+  local WHO="The server and its containers"; [ "$AG_EGRESS" = host ] || WHO="The containers"
+  cat <<POLICY
+# Firewall policy: $NAME on $(hostname)
+
+**Nothing here may talk to the internet.** The rule covers $(fw_scope), over IPv4 and IPv6.
+A model or tool that tries to reach the internet is dropped by this server's own firewall, and the
+attempt is counted and logged.
+
+| Who | Where to | Result |
+|---|---|---|
+| Containers in the stack | each other, by name (router, envoy, the models) | allowed |
+| Model containers | anything outside the stack | no route out: they sit on an internal network |
+| $WHO | internal networks: $AG_INTERNAL | allowed |
+| $WHO | DNS servers: ${AG_DNS:-none} | allowed, port 53 only |
+| $WHO | NTP servers: ${AG_NTP:-none} | allowed |
+| $WHO | **everything else, including the internet** | **blocked and logged** |
+| Clients: ${AG_CLIENTS} | Open WebUI, port $WEBUI_PORT | allowed |
+| Any other client | Open WebUI, port $WEBUI_PORT | blocked |
+
+## Change it
+
+Edit these lines in \`$STACK_DIR/.env\`, then run \`sudo llmstack firewall apply\`:
+
+- \`AIRGAP_INTERNAL_CIDRS\`: the internal networks that may be reached
+- \`AIRGAP_CLIENT_CIDRS\`: who may open Open WebUI (empty: every internal network)
+- \`AIRGAP_DNS_SERVERS\`, \`AIRGAP_NTP_SERVERS\`: internal DNS and time servers
+- \`AIRGAP_HOST_EGRESS\`: \`host\` blocks the whole server, \`containers\` only the stack
+
+## Check it
+
+- \`llmstack firewall status\`: is it loaded, and how much it has blocked
+- \`journalctl -k --grep ls-airgap\`: the blocked attempts
+- \`llmstack airgap-validate\`: the full test
+
+The exact rules are in \`$STACK_DIR/$FW_LOADED\`. They are loaded again at every boot.
+POLICY
+}
+
+# firewalld rejects what no zone allows, and a drop or reject in any firewall is final: an accept in the
+# stack's own table cannot override it. Podman trusts a normal network's subnet in firewalld but not an
+# internal one's, so the models would not find each other by name. This zone allows DNS to the host from
+# the stack's internal bridge, and nothing else. Rootless Podman has no bridge on the host.
+fw_zone_active() {
+  [ "$RT" = podman ] && [ "$(stat -c %u "$STACK_DIR")" = 0 ] && command -v firewall-cmd >/dev/null 2>&1 &&
+    firewall-cmd --state >/dev/null 2>&1
+}
+
+fw_bridge() { sed -n 's/^InterfaceName=//p' "quadlet/$NAME-internal.network"; }
+
+fw_zone_apply() {
+  fw_zone_active || return 0
+  local bridge zone changed=0
+  bridge=$(fw_bridge); [ -n "$bridge" ] || die "no InterfaceName in quadlet/$NAME-internal.network"
+  zone=${bridge%i}
+  if ! firewall-cmd --permanent --get-zones | tr ' ' '\n' | grep -qx "$zone"; then
+    firewall-cmd --permanent --new-zone="$zone" >/dev/null || die "firewalld: could not create zone $zone"; changed=1
+  fi
+  if ! firewall-cmd --permanent --zone="$zone" --query-interface="$bridge" >/dev/null 2>&1; then
+    firewall-cmd --permanent --zone="$zone" --change-interface="$bridge" >/dev/null || die "firewalld: could not add $bridge to $zone"; changed=1
+  fi
+  if ! firewall-cmd --permanent --zone="$zone" --query-service=dns >/dev/null 2>&1; then
+    firewall-cmd --permanent --zone="$zone" --add-service=dns >/dev/null || die "firewalld: could not allow DNS in $zone"; changed=1
+  fi
+  if [ "$changed" = 1 ]; then firewall-cmd --reload >/dev/null || die "firewalld: reload failed"; fi
+  info "firewalld zone $zone: container names work on the internal network ($bridge)"
+}
+
+fw_zone_remove() {
+  command -v firewall-cmd >/dev/null 2>&1 && firewall-cmd --state >/dev/null 2>&1 || return 0
+  local bridge zone
+  bridge=$(fw_bridge); [ -n "$bridge" ] || return 0
+  zone=${bridge%i}
+  firewall-cmd --permanent --get-zones | tr ' ' '\n' | grep -qx "$zone" || return 0
+  firewall-cmd --permanent --delete-zone="$zone" >/dev/null && firewall-cmd --reload >/dev/null
 }
 
 cmd_firewall() {
@@ -520,6 +614,7 @@ cmd_firewall() {
   table=$(fw_table)
   case "$sub" in
     show) fw_render ;;
+    explain) fw_values; fw_policy ;;
     apply)
       [ "$(id -u)" = 0 ] || die "firewall apply needs root"
       fw_render > "$FW_LOADED.new" || { rm -f "$FW_LOADED.new"; exit 1; }
@@ -530,7 +625,9 @@ cmd_firewall() {
       fi
       nft -c -f "$FW_LOADED.new" || { rm -f "$FW_LOADED.new"; die "nft rejected the ruleset; nothing was changed"; }
       mv -f "$FW_LOADED.new" "$FW_LOADED"
+      fw_zone_apply
       nft -f "$FW_LOADED" || die "loading the ruleset failed"
+      fw_policy > "$FW_POLICY"; chown --reference="$STACK_DIR" "$FW_POLICY" "$FW_LOADED" 2>/dev/null; info "The policy in plain words: $STACK_DIR/$FW_POLICY"
       if command -v systemctl >/dev/null 2>&1 && [ -d /etc/systemd/system ]; then
         cat > "$FW_UNIT" <<UNIT
 [Unit]
@@ -563,8 +660,9 @@ UNIT
     remove)
       [ "$(id -u)" = 0 ] || die "firewall remove needs root"
       systemctl disable "$(basename "$FW_UNIT")" >/dev/null 2>&1; rm -f "$FW_UNIT"; systemctl daemon-reload 2>/dev/null
+      fw_zone_remove
       nft delete table inet "$table" 2>/dev/null; info "Removed table inet $table: the containers' traffic is no longer restricted" ;;
-    *) die "firewall apply [--yes]|status|show|remove" ;;
+    *) die "firewall apply [--yes]|status|show|explain|remove" ;;
   esac
 }
 

@@ -696,7 +696,7 @@ class BuildService:
         return {"results": results}
 
     def _stack_selftest(self, build_id: str, reference: str, runner) -> dict:
-        """The LLM Inference Stack's own check in the new image: serve arguments, flags, router config."""
+        """The AI POC's own check in the new image: serve arguments, flags, router config."""
         from layersmith.aiml import checks
 
         self._emit(build_id, "--> Stack self-test (vllm serve arguments, router configuration; no GPU, no network)")
@@ -914,7 +914,7 @@ class BuildService:
                                     + ("  aiml/README.md          Load, run and test on the GPU host; Slurm\n"
                                        "  aiml/sbom.cdx.json       CycloneDX SBOM; packages.json, requirements.lock\n"
                                        if aiml_recipe(build.spec) else "")
-                                    + ("  llm-stack/README.md     The LLM Inference Stack: compose.yaml, Quadlet units,\n"
+                                    + ("  llm-stack/README.md     The AI POC: compose.yaml, Quadlet units,\n"
                                        "                           router and Envoy configuration, bin/llmstack. The other\n"
                                        "                           images and the models come with the Stack kit.\n"
                                        if (aiml_recipe(build.spec) or {}).get("stack") else "")

@@ -1,4 +1,4 @@
-"""The LLM Inference Stack running for real, on CPU, with mock model servers.
+"""The AI POC running for real, on CPU, with mock model servers.
 
 Opt-in, because it needs Podman, the stack's images and the router's Vela models (about 2.5 GB):
 

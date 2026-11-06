@@ -1,4 +1,4 @@
-"""LLM Inference Stack: pinned images, model facts, GPU profiles and the default routing policy.
+"""AI POC: pinned images, model facts, GPU profiles and the default routing policy.
 
 Verified on the date in VERIFIED:
 
@@ -29,7 +29,7 @@ VERIFIED = "2026-11-03"
 
 PROFILE = {
     "id": "llm-stack",
-    "name": "LLM Inference Stack",
+    "name": "AI POC",
     "version": 1,
     "description": "Open WebUI, vLLM Semantic Router and several vLLM model servers as one self-hosted stack "
                    "for Podman or Docker on NVIDIA GPUs: pick models, press Build, carry it to an air-gapped "

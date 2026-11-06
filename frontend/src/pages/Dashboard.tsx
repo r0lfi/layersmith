@@ -72,7 +72,7 @@ export default function Dashboard() {
             </div>
           </button>
           <button className="tile tile-gpu" onClick={() => navigate("/projects/new?category=llm-stack")}>
-            <div className="tile-title tile-title-icon"><GpuIcon /> LLM Inference Stack</div>
+            <div className="tile-title tile-title-icon"><GpuIcon /> AI POC</div>
             <div className="tile-sub">
               Open WebUI, vLLM Semantic Router and several vLLM models: pick models, build, export, and chat with
               automatic model selection on an air-gapped GPU server.

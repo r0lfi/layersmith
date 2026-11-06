@@ -114,7 +114,7 @@ and the build context:
 
 The build record keeps the exact Containerfile that was built.
 
-### The LLM Inference Stack
+### The AI POC
 
 The kit is for air-gapped GPU servers, so **its restrictions do not depend on
 LayerSmith's own strict mode** (LayerSmith usually builds where the internet
@@ -131,14 +131,20 @@ is open, and the kit is carried in afterwards):
   AIRGAP_CLIENT_CIDRS=                               # who may open Open WebUI; empty: every internal network
   AIRGAP_DNS_SERVERS=10.20.0.53                      # empty: proposed from /etc/resolv.conf
   AIRGAP_NTP_SERVERS=
-  AIRGAP_HOST_EGRESS=containers                      # or host: the whole server
+  AIRGAP_HOST_EGRESS=host                            # the whole server; containers: only the stack
   ```
 
   `llmstack firewall apply` fills them into `firewall/airgap.nft.in`, shows
   them, lets nft check the result, loads it and installs
   `<name>-airgap-firewall.service`, which loads it again at boot. Without
   values it proposes RFC 1918 + ULA + the server's own subnets (container
-  bridges excluded) and the server's resolvers, and writes them to `.env`.
+  bridges excluded) and the server's private resolvers, and writes them to
+  `.env`. A public resolver in `/etc/resolv.conf` is left out with a warning.
+  DNS servers get port 53 only. It also writes `firewall/POLICY.md`, the policy
+  in plain words (`llmstack firewall explain`). A rootless install asks `sudo`
+  for this step, and `setup.sh` starts nothing if the firewall did not load.
+  With host egress `host`, set `AIRGAP_NTP_SERVERS`: public time servers are
+  blocked too.
   With Strict Air-Gap Mode on in LayerSmith, its networks are the defaults in
   `.env.example`.
 
@@ -156,6 +162,10 @@ Also:
   address only.
 - Each network gets a **named bridge** (`lsag<id>i`, `lsag<id>p`) so the
   firewall can tell the stack's traffic apart.
+- With firewalld, the internal bridge gets its own zone (`lsag<id>`) that allows
+  DNS to the host and nothing else. firewalld rejects what no zone allows, and
+  Podman trusts only a normal network's subnet, so container names would
+  otherwise fail on the internal network.
 - With an internal CA file, it is mounted into Open WebUI, the router and
   Grafana (`SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`). TLS for the web UI itself is
   terminated by the internal reverse proxy, as before.

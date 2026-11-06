@@ -217,23 +217,23 @@ def resolve(request: dict | None) -> dict:
 
 
 def _stack(request: dict, template_id: str, mode: str, install: list[str]) -> dict:
-    """An LLM Inference Stack on the vLLM template: the verified base plus the stack's own programs.
+    """An AI POC on the vLLM template: the verified base plus the stack's own programs.
 
     Nothing is pip-installed for it, so the base's PyTorch, CUDA and vLLM stay exactly as published.
     """
     from layersmith.llmstack import recipes as stack_recipes  # imported here: it is optional to this module
 
     if template_id != "vllm":
-        raise AimlError("An LLM Inference Stack is built on the vLLM template")
+        raise AimlError("An AI POC is built on the vLLM template")
     if mode != "custom":
-        raise AimlError("An LLM Inference Stack adds its entrypoint to the vLLM image: use 'Build a custom image'")
+        raise AimlError("An AI POC adds its entrypoint to the vLLM image: use 'Build a custom image'")
     if install:
-        raise AimlError("An LLM Inference Stack keeps the verified vLLM image unchanged: remove the extra Python "
+        raise AimlError("An AI POC keeps the verified vLLM image unchanged: remove the extra Python "
                         "packages (vLLM, PyTorch and CUDA are already in it)")
     try:
         return stack_recipes.resolve(request["stack"])
     except stack_recipes.LlmStackError as exc:
-        raise AimlError(f"LLM Inference Stack: {exc}") from exc
+        raise AimlError(f"AI POC: {exc}") from exc
 
 
 #: Distributions worth showing in the wizard's "already in the base image" list.

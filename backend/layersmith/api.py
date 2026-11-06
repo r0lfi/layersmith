@@ -1861,7 +1861,7 @@ def gpu_kit_file(build_id: str, filename: str, request: Request, models: str = "
     return Response(item["_text"], media_type="text/plain", headers=attachment)
 
 
-# ------------------------------------------------------- LLM Inference Stack
+# ------------------------------------------------------- AI POC
 
 def _stack_recipe_of(build: Build) -> dict:
     try:
@@ -1869,7 +1869,7 @@ def _stack_recipe_of(build: Build) -> dict:
     except aiml_catalog.AimlError as exc:
         raise HTTPException(409, f"This build's stack can no longer be resolved: {exc}")
     if not recipe or not recipe.get("stack"):
-        raise HTTPException(404, "Not an LLM Inference Stack build")
+        raise HTTPException(404, "Not an AI POC build")
     return recipe["stack"]
 
 
@@ -2084,7 +2084,7 @@ def stack_kit_file(build_id: str, filename: str, request: Request, state=Depends
     if filename == "download-all.sh":
         if not kit["ready"]:
             raise HTTPException(409, "The kit is not complete yet: wait for the image parts, the images and the models")
-        text = llm_scripts.download_all(f"LLM Inference Stack kit for {kit['image']}", _server_url(request),
+        text = llm_scripts.download_all(f"AI POC kit for {kit['image']}", _server_url(request),
                                         _public(kit["files"]), "sudo bash setup.sh")
         return Response(text, media_type="text/plain", headers=attachment)
     item = next((f for f in kit["files"] if f["name"] == filename), None)

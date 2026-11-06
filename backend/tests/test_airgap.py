@@ -492,18 +492,41 @@ def test_llmstack_fills_the_firewall_from_env_on_the_server(tmp_path):
                          capture_output=True, text=True)
     assert run.returncode == 0, run.stderr
     text = run.stdout
-    assert "elements = { 10.20.0.0/16, 10.20.0.53 }" in text and "elements = { fd00:20::/48 }" in text
+    assert "elements = { 10.20.0.0/16 }" in text and "elements = { fd00:20::/48 }" in text
+    assert "elements = { 10.20.0.53 }" in text                          # the DNS server: its own set, port 53 only
     assert "elements = { 10.20.30.0/24 }" in text and "tcp dport { 3100 }" in text
     assert "@" not in text.replace("@dns4", "").replace("@dns6", "").replace("@allowed4", "").replace(
         "@allowed6", "").replace("@clients4", "").replace("@clients6", "")
-    assert "meta skuid" not in text                                     # Docker: rootful, no uid rule
+    assert "        jump host_egress" in text                           # by default the whole server is covered
+    assert "meta skuid" not in text
     nft_ok(text)
-    (kit / ".env").write_text((kit / ".env").read_text().replace("AIRGAP_HOST_EGRESS=containers",
-                                                                 "AIRGAP_HOST_EGRESS=host"))
-    host = subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ,
+    (kit / ".env").write_text((kit / ".env").read_text().replace("AIRGAP_HOST_EGRESS=host",
+                                                                 "AIRGAP_HOST_EGRESS=containers"))
+    containers = subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ,
+                                capture_output=True, text=True, check=True).stdout
+    assert "        jump host_egress" not in containers
+    nft_ok(containers)
+
+
+def test_policy_says_in_plain_words_what_is_allowed_and_blocked(tmp_path):
+    _, kit, environ = llmstack_kit(tmp_path, {
+        "AIRGAP_INTERNAL_CIDRS": "10.20.0.0/16", "AIRGAP_CLIENT_CIDRS": "10.20.30.0/24",
+        "AIRGAP_DNS_SERVERS": "10.20.0.53", "WEBUI_PORT": "3100"})
+    text = subprocess.run(["bash", "bin/llmstack", "firewall", "explain"], cwd=kit, env=environ,
                           capture_output=True, text=True, check=True).stdout
-    assert "        jump host_egress" in host
-    nft_ok(host)
+    assert "Nothing here may talk to the internet" in text and "this whole server and every container" in text
+    assert "internal networks: 10.20.0.0/16" in text and "DNS servers: 10.20.0.53 | allowed, port 53 only" in text
+    assert "Clients: 10.20.30.0/24 | Open WebUI, port 3100" in text and "journalctl -k --grep ls-airgap" in text
+
+
+def test_a_public_resolver_is_never_proposed(tmp_path):
+    _, kit, environ = llmstack_kit(tmp_path, {})
+    script = (kit / "bin/llmstack").read_text()
+    body = script[script.index("fw_private() {"):].split("\n}\n", 1)[0] + "\n}\n"
+    for address, private in (("10.1.1.1", True), ("172.16.0.1", True), ("172.32.0.1", False), ("192.168.1.1", True),
+                             ("8.8.8.8", False), ("fd00:1::53", True), ("2606:4700:4700::1111", False)):
+        done = subprocess.run(["bash", "-c", body + 'fw_private "$1"', "_", address])
+        assert (done.returncode == 0) is private, address
 
 
 def test_llmstack_proposes_networks_when_env_has_none_and_refuses_the_internet(tmp_path):
@@ -529,7 +552,9 @@ def test_setup_loads_the_firewall_by_default():
     script = stack_kit.setup_script(stack_name="llmstack", runtime="podman", vllm=None, images=[], models=[],
                                     router_models=[], metadata=[], webui_port=3000)
     assert "firewall=1" in script and "--no-firewall) firewall=0" in script
-    assert "bin/llmstack firewall apply ||" in script
+    assert "bin/llmstack firewall apply --yes ||" in script
+    # A rootless install asks sudo for the firewall and starts nothing when that fails.
+    assert 'sudo "$dir/bin/llmstack" firewall apply --yes ||' in script and "WARNING: rootless install" not in script
 
 
 def test_validation_configuration_is_valid_bash_and_lists_every_container(tmp_path):

@@ -72,7 +72,7 @@ const CATEGORIES = [
     description: "NVIDIA PyTorch, CUDA, vLLM and TensorFlow images for Podman and Slurm, exported for air-gapped GPU clusters" },
   { id: "openshift", name: "OpenShift Admin Toolkit",
     description: "oc, kubectl, Helm, k9s, OpenShift AI and GPU tools in one rootless image for Podman and Distrobox" },
-  { id: "llm-stack", name: "LLM Inference Stack",
+  { id: "llm-stack", name: "AI POC",
     description: "Open WebUI, vLLM Semantic Router and several vLLM models: automatic model selection on an air-gapped GPU server" },
   { id: "opencode", name: "opencode Shared Terminal",
     description: "The opencode coding agent in one always-running container; users just type opencode on the host" },

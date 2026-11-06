@@ -6,7 +6,7 @@ import { FileTable } from "../pages/Models";
 import { DownloadAllButton } from "./DownloadAll";
 
 /**
- * The air-gap package of an LLM Inference Stack: everything the air-gapped server needs, in files
+ * The air-gap package of an AI POC: everything the air-gapped server needs, in files
  * under 1 GB. Shown at the top of the build page - it is what the build is for.
  */
 export function StackPackageCard({ buildId }: { buildId: string }) {
@@ -213,12 +213,12 @@ ansible-playbook -i inventory.ini airgap-apply.yml -e layersmith_airgap_test_aft
   );
 }
 
-/** The LLM Inference Stack's self-test on the build server. */
+/** The AI POC's self-test on the build server. */
 export function LlmStackPanel({ aiml, buildReady }: { buildId: string; aiml: AimlDetail; buildReady: boolean }) {
   const test = aiml.stack_test;
   return (
     <div style={{ marginTop: "1rem" }} id="llm-stack">
-      <Card title="LLM Inference Stack">
+      <Card title="AI POC">
         <h3 style={{ marginTop: 0 }}>Stack self-test (build server, no GPU)</h3>
         {!test ? <p className="faint">{buildReady ? "Not run for this build." : "Runs after the build."}</p> : (
           <table className="table">

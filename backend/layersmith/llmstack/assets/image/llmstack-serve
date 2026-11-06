@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""llmstack-serve: start `vllm serve` for one model of an LLM Inference Stack.
+"""llmstack-serve: start `vllm serve` for one model of an AI POC.
 
 The container's environment (config/models/<alias>.env on the host) says
 which model and how; this program turns it into `vllm serve` arguments, shows

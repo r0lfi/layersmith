@@ -1,4 +1,4 @@
-"""Strict Air-Gap files of an LLM Inference Stack deployment, from the recipe and the air-gap policy.
+"""Strict Air-Gap files of an AI POC deployment, from the recipe and the air-gap policy.
 
   firewall/airgap.nft         the host firewall for this stack (llmstack firewall apply)
   k8s/networkpolicy.yaml      the same model as NetworkPolicy, for a Kubernetes/OpenShift namespace
@@ -30,6 +30,8 @@ EXTERNAL_DNS = ("1.1.1.1:53", "8.8.8.8:53", "[2606:4700:4700::1111]:53")
 #: Names the stack's components would contact if they were not configured offline.
 EXTERNAL_NAMES = ("huggingface.co", "stats.vllm.ai", "api.github.com", "pypi.org")
 UID_PLACEHOLDER = "@ROOTLESS_UIDS@"
+#: The kit's firewall covers the whole GPU server by default: no model, tool or host process gets out.
+HOST_EGRESS = "host"
 
 
 def _services(recipe: dict) -> list[str]:
@@ -89,16 +91,16 @@ def env_lines(policy: Policy) -> list[str]:
     """.env defaults; empty values are proposed on the server by `llmstack firewall apply`."""
     comma = lambda values: ",".join(str(v) for v in values)  # noqa: E731 - .env values never contain spaces
     return [
-        "# Air gap: the host firewall (firewall/airgap.nft.in) setup.sh loads unless --no-firewall.",
-        "# Containers may reach these networks and nothing else; Open WebUI accepts clients from AIRGAP_CLIENT_CIDRS",
+        "# Air gap: the local firewall (firewall/airgap.nft.in) setup.sh loads unless --no-firewall. Plain words:",
+        "# firewall/POLICY.md. This server may reach these networks and nothing else; Open WebUI accepts clients from AIRGAP_CLIENT_CIDRS",
         "# (empty: every internal network). Comma-separated CIDRs, IPv4 and IPv6. Left empty, `llmstack firewall",
         "# apply` proposes RFC 1918 + ULA + this server's own subnets and the resolvers in /etc/resolv.conf.",
         f"AIRGAP_INTERNAL_CIDRS={comma(policy.internal_cidrs)}",
         f"AIRGAP_CLIENT_CIDRS={comma(policy.client_cidrs)}",
         f"AIRGAP_DNS_SERVERS={comma(policy.dns_servers)}",
         f"AIRGAP_NTP_SERVERS={comma(policy.ntp_servers)}",
-        "# containers: only the stack is blocked from the internet; host: this whole server (dedicated host).",
-        f"AIRGAP_HOST_EGRESS={policy.host_egress}",
+        "# host: this whole server and its containers are blocked from the internet; containers: only the stack.",
+        f"AIRGAP_HOST_EGRESS={HOST_EGRESS}",
     ]
 
 
@@ -146,7 +148,7 @@ def validate_conf(recipe: dict, image: str, policy: Policy, upload_url: str = ""
         f"AG_EXTERNAL_V6={q(' '.join(EXTERNAL_V6))}",
         f"AG_EXTERNAL_DNS={q(' '.join(EXTERNAL_DNS))}",
         f"AG_EXTERNAL_NAMES={q(' '.join(EXTERNAL_NAMES))}",
-        f"AG_HOST_EGRESS={q(policy.host_egress)}",
+        f"AG_HOST_EGRESS={q(HOST_EGRESS)}",
         f"AG_OBSERVE_SECONDS={q(str(policy.observe_seconds))}",
         "# --upload <LayerSmith URL> posts the report here (LayerSmith's address is not known to the kit).",
         f"AG_UPLOAD_PATH={q(upload_url)}",
@@ -182,7 +184,7 @@ def validate_meta(recipe: dict, image: str, policy: Policy, build_id: str | None
     return {
         "stack": name, "build_id": build_id, "image": image,
         "generated_by": f"LayerSmith {ls_config.VERSION}",
-        "host_egress": policy.host_egress,
+        "host_egress": HOST_EGRESS,
         "allowed": [str(n) for n in policy.allowed_destinations()],
         "clients": [str(n) for n in policy.client_networks()],
         "dns_servers": list(policy.dns_servers),

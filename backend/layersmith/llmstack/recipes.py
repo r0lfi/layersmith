@@ -1,4 +1,4 @@
-"""Turn an LLM Inference Stack request into everything a build, the wizard and the bundle need.
+"""Turn an AI POC request into everything a build, the wizard and the bundle need.
 
 A project stores only the request (spec.aiml.stack): profile, runtime,
 models, routing policy and optional components. It is resolved again by

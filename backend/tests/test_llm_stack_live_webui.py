@@ -1,4 +1,4 @@
-"""Open WebUI v0.12.5 in the LLM Inference Stack, with its generated settings (opt-in, like test_llm_stack_live).
+"""Open WebUI v0.12.5 in the AI POC, with its generated settings (opt-in, like test_llm_stack_live).
 
 The router here has a keyword-only policy, so it loads no classifiers: on a small test host the router's
 CPU classifiers and Open WebUI do not fit in memory together (a GPU server has far more). Classifier

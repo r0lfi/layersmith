@@ -164,7 +164,7 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
       <Banner kind="info">
         Several models behind one chat with automatic model selection?{" "}
         <a href="/projects/new?category=llm-stack" onClick={(e) => { e.preventDefault(); navigate("/projects/new?category=llm-stack"); }}>
-          AI / ML / GPU → LLM Inference Stack</a> builds on this vLLM template and adds Open WebUI, vLLM Semantic Router
+          AI / ML / GPU → AI POC</a> builds on this vLLM template and adds Open WebUI, vLLM Semantic Router
         and a ready-to-run deployment.
       </Banner>
 

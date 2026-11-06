@@ -1,4 +1,4 @@
-"""A stand-in for one vLLM OpenAI server, for testing the LLM Inference Stack without a GPU.
+"""A stand-in for one vLLM OpenAI server, for testing the AI POC without a GPU.
 
 It answers like vLLM's API (/health, /v1/models, /v1/chat/completions with
 and without streaming, /metrics) and says which model it is in every answer,

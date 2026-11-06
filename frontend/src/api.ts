@@ -1194,7 +1194,7 @@ export function formatWhen(value?: string | null): string {
   return date.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
 
-/* ------------------------------------------------- LLM Inference Stack */
+/* ------------------------------------------------- AI POC */
 
 export type StackRole = "general" | "coding" | "reasoning" | "math" | "fast";
 

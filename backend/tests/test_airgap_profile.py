@@ -213,7 +213,7 @@ def test_summary_reports_the_allowlist_and_refusals():
     assert any("admin_networks" in e for e in bad["errors"])
 
 
-# ---------------------------------------------------------- the LLM Inference Stack
+# ---------------------------------------------------------- the AI POC
 
 def _stack(runtime: str = "podman") -> dict:
     request = recipes.default_request("lightweight")

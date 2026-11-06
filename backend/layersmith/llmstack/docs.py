@@ -1,4 +1,4 @@
-"""README of an LLM Inference Stack: in the stack directory, the air-gap bundle and on the build page."""
+"""README of an AI POC: in the stack directory, the air-gap bundle and on the build page."""
 
 from __future__ import annotations
 

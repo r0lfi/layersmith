@@ -47,7 +47,7 @@ export default function LlmStackWizard({ onLeave }: { onLeave: () => void }) {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [request]);
 
-  if (!catalog || !request) return error ? <Banner>{error}</Banner> : <p className="dim">Loading the LLM Inference Stack…</p>;
+  if (!catalog || !request) return error ? <Banner>{error}</Banner> : <p className="dim">Loading the AI POC…</p>;
 
   const recipe = resolved?.recipe;
   const update = (patch: Partial<StackRequest>) => setRequest({ ...request, ...patch });

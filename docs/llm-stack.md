@@ -1,4 +1,6 @@
-# LLM Inference Stack
+# AI POC
+
+(The commands and files keep the name `llmstack`.)
 
 A self-hosted chat stack for NVIDIA GPU servers, built in LayerSmith and run
 with Podman or Docker on an air-gapped host:
@@ -12,8 +14,8 @@ with Podman or Docker on an air-gapped host:
   starts the chosen model;
 - optional **Prometheus**, **Grafana** and the **NVIDIA DCGM exporter**.
 
-**Dashboard → Quick build → LLM Inference Stack**, or **Create image →
-LLM Inference Stack** (also linked from AI / ML / GPU). The result is an
+**Dashboard → Quick build → AI POC**, or **Create image →
+AI POC** (also linked from AI / ML / GPU). The result is an
 ordinary LayerSmith build of the vLLM image, with the same versions, log,
 export and scanning, plus the **Air-gap package** at the top of the build page.
 
@@ -190,7 +192,7 @@ to compare models side by side.
 | failures and fallbacks | `llm_request_errors_total`, `llm_model_routing_modifications_total`, `up{job="vllm"}` |
 | GPU memory and utilisation | `DCGM_FI_DEV_FB_USED`, `DCGM_FI_DEV_GPU_UTIL` (DCGM exporter, device fields only, no extra capabilities) |
 
-Grafana gets the Prometheus data source and the *LLM Inference Stack*
+Grafana gets the Prometheus data source and the *AI POC*
 dashboard provisioned; its admin password is in `secrets/grafana.env`.
 
 ## Air-gapped installation
@@ -238,11 +240,17 @@ the API and carries `llm-stack/` next to the vLLM image.)
 Every kit is configured offline (vLLM usage statistics, Hugging Face, Open
 WebUI's update check and external features, Grafana's reporting, and the
 router's tracing, which v0.4.0 turns on by default, are all off), and
-`setup.sh` loads a host firewall by default: the containers reach the internal
-networks set in `.env` on the GPU server (`AIRGAP_*`, proposed when empty) and
-nothing else, while Open WebUI stays open to internal clients. `--no-firewall`
-skips it. Also: `llmstack firewall`, a NetworkPolicy and `llmstack
-airgap-validate`. See [airgap.md](airgap.md).
+`setup.sh` loads the local firewall by default and starts nothing without it:
+the server and its containers reach the internal networks set in `.env`
+(`AIRGAP_*`, proposed when empty) and nothing else, so a model or tool that
+tries to reach the internet is blocked and logged by the host. Open WebUI stays
+open to internal clients. `firewall/POLICY.md` says what is allowed and blocked
+in plain words (`llmstack firewall explain`). `--no-firewall` skips it. Also:
+`llmstack firewall`, a NetworkPolicy and `llmstack airgap-validate`. See
+[airgap.md](airgap.md).
+
+On a host with firewalld, the same step adds a small zone that lets the stack's
+internal network look up container names (DNS to the host) and nothing else.
 
 For a security review, each kit also carries the optional **AIRGAP-STRICT**
 profile in `network-security/` (Ansible role with automatic rollback, rule

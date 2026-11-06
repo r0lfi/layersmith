@@ -1,4 +1,4 @@
-"""LLM Inference Stack: request validation, memory plan, router configuration, generated files, kit and API.
+"""AI POC: request validation, memory plan, router configuration, generated files, kit and API.
 
 No GPU and no container runtime are needed. Two optional checks use real tools when present:
 
