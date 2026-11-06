@@ -1,0 +1,20 @@
+# Without this, any pod in the cluster can call a model server directly and skip MaaS altogether:
+# no key, no subscription, no token limit. test.sh shows both cases.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: only-the-gateway-reaches-the-models
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels:
+      kserve.io/component: workload
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        # The gateway.
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: maas-gateway
+        # llm-d's scheduler reads the model server's metrics.
+        - podSelector: {}

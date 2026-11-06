@@ -527,7 +527,7 @@ of file servers.{largest}
 | `join-all.sh` | puts **all** pieces back together |
 | `load-images.sh` | loads **all** images into {rt} |
 | `setup.sh` | does everything: join, load, install, firewall, start |
-| `llmstack-files.tar` | the configuration: one compose file and one Quadlet unit per container, config files |
+| `llmstack-files.tar` | the configuration: one compose file and one Quadlet unit per container, config files, and the separate `maas-poc/` test on Kubernetes |
 
 One container per service: {", ".join(f"`{n}`" for n, _, _ in services)}.
 

@@ -1,0 +1,14 @@
+# Which groups may use which models at all. The subscription on the API key narrows this further.
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSAuthPolicy
+metadata:
+  name: poc-users-access
+  namespace: models-as-a-service
+spec:
+  modelRefs:
+    - {name: model-a, namespace: llm}
+    - {name: model-b, namespace: llm}
+  subjects:
+    groups:
+      - name: system:serviceaccounts:maas-poc-users
+    users: []

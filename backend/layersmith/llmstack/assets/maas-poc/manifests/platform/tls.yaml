@@ -1,0 +1,59 @@
+# Stands in for OpenShift's service-ca: MaaS expects a serving certificate for maas-api.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: maas-poc-selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: maas-poc-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: maas-poc-ca
+  secretName: maas-poc-ca
+  duration: 2160h
+  issuerRef:
+    name: maas-poc-selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: maas-poc-ca
+spec:
+  ca:
+    secretName: maas-poc-ca
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: maas-api-serving-cert
+  namespace: odh-ai-gateway-infra
+spec:
+  secretName: maas-api-serving-cert
+  dnsNames:
+    - maas-api
+    - maas-api.odh-ai-gateway-infra.svc
+    - maas-api.odh-ai-gateway-infra.svc.cluster.local
+  issuerRef:
+    name: maas-poc-ca
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: maas-gateway-tls
+  namespace: maas-gateway
+spec:
+  secretName: maas-gateway-tls
+  dnsNames:
+    - localhost
+    - maas-default-gateway-istio.maas-gateway.svc
+    - maas-default-gateway-istio.maas-gateway.svc.cluster.local
+  issuerRef:
+    name: maas-poc-ca
+    kind: ClusterIssuer

@@ -1,0 +1,20 @@
+# Registers each model with MaaS. MaaS then attaches its policies to the model's route.
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: model-a
+  namespace: llm
+spec:
+  modelRef:
+    kind: LLMInferenceService
+    name: model-a
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: model-b
+  namespace: llm
+spec:
+  modelRef:
+    kind: LLMInferenceService
+    name: model-b

@@ -1,0 +1,44 @@
+# The API key store. A POC instance with no persistent volume: keys are lost with the pod.
+# Use an external PostgreSQL for anything longer lived.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: odh-ai-gateway-infra
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: postgres}
+  template:
+    metadata:
+      labels: {app: postgres}
+    spec:
+      containers:
+        - name: postgres
+          image: docker.io/library/postgres:16.13-alpine
+          env:
+            - {name: POSTGRES_USER, value: maas}
+            - {name: POSTGRES_DB, value: maas}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: postgres-creds, key: password}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: [pg_isready, -U, maas]
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql/data}
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: odh-ai-gateway-infra
+spec:
+  selector: {app: postgres}
+  ports:
+    - port: 5432

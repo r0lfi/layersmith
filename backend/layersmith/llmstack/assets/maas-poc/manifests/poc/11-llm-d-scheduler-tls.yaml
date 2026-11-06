@@ -1,0 +1,25 @@
+# llm-d's endpoint picker serves TLS with its own certificate, and Istio connects in clear text unless told
+# otherwise. Without this rule every model call ends in HTTP 500. One rule per model.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: model-a-epp
+  namespace: llm
+spec:
+  host: model-a-epp-service.llm.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: SIMPLE
+      insecureSkipVerify: true
+---
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: model-b-epp
+  namespace: llm
+spec:
+  host: model-b-epp-service.llm.svc.cluster.local
+  trafficPolicy:
+    tls:
+      mode: SIMPLE
+      insecureSkipVerify: true

@@ -1,0 +1,19 @@
+# Upstream points two of these at registry.redhat.io, which needs a login. These need none.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: maas-parameters
+  namespace: opendatahub
+data:
+  maas-api-image: quay.io/opendatahub/maas-api:v0.2.1
+  payload-processing-image: quay.io/opendatahub/odh-ai-gateway-payload-processing:odh-stable
+  maas-api-key-cleanup-image: registry.access.redhat.com/ubi9/ubi-minimal:9.7
+  usage-logs-tenancy-proxy-image: registry.access.redhat.com/ubi9/python-312:latest
+  # Must be here, even empty: without this key the controller exits with code 1 and logs nothing.
+  monitoring-namespace: ""
+  gateway-namespace: maas-gateway
+  gateway-name: maas-default-gateway
+  api-key-max-expiration-days: "90"
+  metadata-cache-ttl: "60"
+  authz-cache-ttl: "60"
+  cluster-audience: https://kubernetes.default.svc

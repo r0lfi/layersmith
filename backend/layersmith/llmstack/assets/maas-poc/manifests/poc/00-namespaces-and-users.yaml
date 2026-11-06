@@ -1,0 +1,49 @@
+# Who is who. On plain Kubernetes without OIDC, MaaS identifies callers with TokenReview, so the users
+# here are ServiceAccounts. `kubectl create token` gives each a login token for the MaaS API.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: llm
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: maas-poc-users
+---
+# The test user. Both API keys belong to this one user.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: poc-user
+  namespace: maas-poc-users
+---
+# The administrator. MaaS treats whoever may create MaaSAuthPolicy objects as an admin.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: poc-admin
+  namespace: maas-poc-users
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: maas-poc-admin
+  namespace: models-as-a-service
+rules:
+  - apiGroups: [maas.opendatahub.io]
+    resources: [maasauthpolicies, maassubscriptions]
+    verbs: [get, list, watch, create, update, patch, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: maas-poc-admin
+  namespace: models-as-a-service
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: maas-poc-admin
+subjects:
+  - kind: ServiceAccount
+    name: poc-admin
+    namespace: maas-poc-users

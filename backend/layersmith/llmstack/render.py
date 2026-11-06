@@ -40,6 +40,7 @@ from layersmith.llmstack import catalog, routerconfig
 ASSET_DIR = Path(__file__).with_name("assets")
 IMAGE_ASSETS = ASSET_DIR / "image"
 STACK_ASSETS = ASSET_DIR / "stack"
+MAAS_POC_ASSETS = ASSET_DIR / "maas-poc"
 #: Where the image keeps the stack's programs (llmstack-serve is the entrypoint).
 IMAGE_LIBEXEC = "/opt/layersmith/llmstack"
 IMAGE_PROGRAMS = ("llmstack-serve", "llmstack-sync", "llmstack-modeltest", "llmstack-route", "llmstack-selftest")
@@ -832,6 +833,11 @@ def files(recipe: dict, image: str, image_id: str | None = None, resolved_images
     add("bin/llmstack", (STACK_ASSETS / "llmstack").read_text(encoding="utf-8"), 0o755)
     # Strict Air-Gap: host firewall, NetworkPolicy, Air-Gap Validation, offline support per component.
     out.update(ag_stack.files(recipe, image, policy, build_id, upload_url))
+    # Separate from the stack: setup.sh does not run it, and it needs Kubernetes and a host with internet.
+    for path in sorted(MAAS_POC_ASSETS.rglob("*")):
+        if path.is_file() and "__pycache__" not in path.parts:
+            add(f"maas-poc/{path.relative_to(MAAS_POC_ASSETS)}", path.read_text(encoding="utf-8"),
+                0o755 if path.suffix == ".sh" else 0o644)
     return out
 
 

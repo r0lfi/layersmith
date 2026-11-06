@@ -131,6 +131,13 @@ and shows you the Containerfile it produced before anything is built.
   request (domain classifier, multilingual example similarity, complexity).
   Only ready models are routed to; a GPU memory plan is checked before the
   build; Docker Compose or Podman Quadlet. See [docs/llm-stack.md](docs/llm-stack.md).
+  `setup.sh` also sets up the host firewall: nothing on the server reaches the
+  internet, and `firewall/POLICY.md` explains the rules in plain words.
+- **Model access with API keys (AI POC)** — try llm-d and Open Data Hub
+  Models-as-a-Service on plain Kubernetes, without OpenShift and without a web
+  GUI: decide who gets which model with YAML, and issue and block API keys from
+  the terminal. Runs on CPU with simulated models, in one Podman container.
+  See [the MaaS guide](docs/ai-poc-maas.md).
 - **OpenShift Admin Toolkit** — a rootless AlmaLinux 10 admin image for
   Podman and Distrobox: oc and kubectl from Red Hat's signed client release
   (4.22 by default), oc-mirror, opm, operator-sdk, Helm, kustomize, k9s, stern,

@@ -1,0 +1,20 @@
+apiVersion: cert-manager.io/v1
+kind: Issuer
+metadata:
+  name: maas-selfsigned
+  namespace: opendatahub
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: maas-controller-webhook-cert
+  namespace: opendatahub
+spec:
+  secretName: maas-controller-webhook-cert
+  dnsNames:
+    - maas-controller-webhook-service.opendatahub.svc
+    - maas-controller-webhook-service.opendatahub.svc.cluster.local
+  issuerRef:
+    name: maas-selfsigned

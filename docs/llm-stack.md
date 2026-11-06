@@ -257,6 +257,13 @@ profile in `network-security/` (Ansible role with automatic rollback, rule
 documents, test report), shown on the build page. It replaces the firewall
 above. See [Network Security Profile](airgap.md#network-security-profile-airgap-strict).
 
+## Model access with API keys
+
+The stack above is plain Podman, with no Kubernetes. To try model access by
+subscription and API key with llm-d and Models-as-a-Service, see
+[ai-poc-maas.md](ai-poc-maas.md). That is a separate test on Kubernetes; its
+files are in the kit's `maas-poc/` folder and `setup.sh` does not touch them.
+
 ## Tests
 
 | Test | Where | What |

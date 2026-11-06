@@ -1,0 +1,38 @@
+# MaaS's own NetworkPolicies name the OpenShift gateway namespace, openshift-ingress, whatever the gateway
+# namespace is set to. Without these two, the gateway cannot reach maas-api or payload-processing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: maas-poc-gateway-to-maas-api
+  namespace: odh-ai-gateway-infra
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: maas-api
+      app.kubernetes.io/component: api
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: maas-gateway
+      ports:
+        - {port: 8443, protocol: TCP}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: maas-poc-gateway-to-payload-processing
+  namespace: maas-gateway
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: maas.opendatahub.io/tenant-instance, operator: Exists}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              gateway.networking.k8s.io/gateway-name: maas-default-gateway
+      ports:
+        - {port: 9004, protocol: TCP}

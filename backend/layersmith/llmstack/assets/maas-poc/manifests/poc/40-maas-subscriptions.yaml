@@ -1,0 +1,39 @@
+# THE PLACE TO CHANGE WHICH MODELS A SUBSCRIPTION GIVES: spec.modelRefs below.
+# A key is bound to one subscription when it is issued, and reaches only the models listed here.
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: basis
+  namespace: models-as-a-service
+spec:
+  owner:
+    groups:
+      - name: system:serviceaccounts:maas-poc-users
+    users: []
+  priority: 10
+  modelRefs:
+    - name: model-a
+      namespace: llm
+      tokenRateLimits:
+        - {limit: 100, window: 1m}
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSSubscription
+metadata:
+  name: utvidet
+  namespace: models-as-a-service
+spec:
+  owner:
+    groups:
+      - name: system:serviceaccounts:maas-poc-users
+    users: []
+  priority: 20
+  modelRefs:
+    - name: model-a
+      namespace: llm
+      tokenRateLimits:
+        - {limit: 5000, window: 1m}
+    - name: model-b
+      namespace: llm
+      tokenRateLimits:
+        - {limit: 5000, window: 1m}

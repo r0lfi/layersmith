@@ -1,0 +1,30 @@
+# MaaS controller on plain Kubernetes: upstream's xks overlay, plus what upstream's Helm chart would add.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# The overlay leaves a placeholder namespace, "system", for its Helm chart to fill in.
+namespace: opendatahub
+resources:
+  - ../../upstream-maas/deployment/overlays/xks
+  - webhook-cert.yaml
+  - parameters.yaml
+images:
+  - name: quay.io/opendatahub/maas-controller
+    newName: localhost/maas-controller
+    newTag: v0.2.1
+patches:
+  - target: {kind: Deployment, name: maas-controller}
+    patch: |
+      - op: replace
+        path: /spec/template/spec/containers/0/imagePullPolicy
+        value: IfNotPresent
+      - op: replace
+        path: /spec/template/spec/containers/0/env/1/value
+        value: maas-default-gateway
+      - op: replace
+        path: /spec/template/spec/containers/0/env/2/value
+        value: maas-gateway
+  - target: {kind: ValidatingWebhookConfiguration, name: maas-validating-webhook-configuration}
+    patch: |
+      - op: add
+        path: /metadata/annotations/cert-manager.io~1inject-ca-from
+        value: opendatahub/maas-controller-webhook-cert

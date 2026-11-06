@@ -12,6 +12,7 @@ The stack running for real (router, Envoy, Open WebUI and mock model servers) is
 import copy
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -678,3 +679,58 @@ def test_llmstack_has_restart_for_any_service():
     text = (render.STACK_ASSETS / "llmstack").read_text()
     assert subprocess.run(["bash", "-n"], input=text, text=True).returncode == 0
     assert "  restart) cmd_restart" in text and "ln -sfn ../.env compose/.env" in text
+
+
+# ------------------------------------------------------------------ the MaaS test (docs/ai-poc-maas.md)
+
+MAAS_POC = Path(render.__file__).with_name("assets") / "maas-poc"
+
+
+def _maas_documents():
+    for path in sorted((MAAS_POC / "manifests").rglob("*.yaml")):
+        yield from (doc for doc in yaml.safe_load_all(path.read_text()) if doc)
+
+
+def test_maas_poc_is_in_the_kit_and_runnable():
+    recipe = render.with_folders(recipes.resolve(recipes.default_request("lightweight")), {})
+    files = render.files(recipe, "localhost/llmstack-vllm:1.0.0", "sha256:" + "b" * 64, readme="# r")
+    assert files["maas-poc/test.sh"][1] == 0o755 and files["maas-poc/manifests/poc/40-maas-subscriptions.yaml"][1] == 0o644
+    for name in ("install-deps.sh", "install-maas.sh", "keys.sh", "test.sh", "cleanup.sh"):
+        subprocess.run(["bash", "-n", str(MAAS_POC / name)], check=True)
+
+
+def test_maas_poc_subscriptions_give_what_the_guide_says():
+    documents = list(_maas_documents())
+    subscriptions = {d["metadata"]["name"]: d for d in documents if d["kind"] == "MaaSSubscription"}
+    models = {name: [m["name"] for m in sub["spec"]["modelRefs"]] for name, sub in subscriptions.items()}
+    assert models == {"basis": ["model-a"], "utvidet": ["model-a", "model-b"]}
+    # One user holds both: the subscription chosen when a key is issued is what limits it.
+    owners = {tuple(g["name"] for g in sub["spec"]["owner"]["groups"]) for sub in subscriptions.values()}
+    assert len(owners) == 1
+    for sub in subscriptions.values():
+        assert all(m["tokenRateLimits"] for m in sub["spec"]["modelRefs"])
+    refs = {d["metadata"]["name"] for d in documents if d["kind"] == "MaaSModelRef"}
+    policy = next(d for d in documents if d["kind"] == "MaaSAuthPolicy")
+    assert refs == {"model-a", "model-b"} == {m["name"] for m in policy["spec"]["modelRefs"]}
+
+
+def test_maas_poc_pins_every_version_and_holds_no_secret():
+    versions = (MAAS_POC / "versions.env").read_text()
+    maas = re.search(r"(?m)^MAAS_VERSION=(.+)$", versions).group(1)
+    assert maas.startswith("v") and "latest" not in versions
+    assert re.search(r"(?m)^SIM_IMAGE=(.+)$", versions).group(1) in (MAAS_POC / "manifests/poc/10-models.yaml").read_text()
+    params = next(d for d in _maas_documents() if d["kind"] == "ConfigMap" and d["metadata"]["name"] == "maas-parameters")
+    assert params["data"]["maas-api-image"].endswith(f":{maas}")
+    assert params["data"]["monitoring-namespace"] == ""       # without the key the controller exits and logs nothing
+    assert f"newTag: {maas}" in (MAAS_POC / "manifests/controller/kustomization.yaml").read_text()
+    for path in MAAS_POC.rglob("*"):
+        if path.is_file():
+            assert not re.search(r"sk-oai-[A-Za-z0-9]{8}|BEGIN [A-Z ]*PRIVATE KEY|192\.168\.\d", path.read_text()), path
+
+
+def test_maas_poc_only_lets_the_gateway_reach_the_models():
+    policy = next(d for d in _maas_documents() if d["kind"] == "NetworkPolicy"
+                  and d["metadata"]["name"] == "only-the-gateway-reaches-the-models")
+    assert policy["spec"]["podSelector"]["matchLabels"] == {"kserve.io/component": "workload"}
+    sources = policy["spec"]["ingress"][0]["from"]
+    assert sources[0]["namespaceSelector"]["matchLabels"]["kubernetes.io/metadata.name"] == "maas-gateway"
