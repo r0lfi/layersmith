@@ -450,7 +450,7 @@ elif [ -f firewall/airgap.nft.in ]; then
 fi
 if [ "$start" = 1 ]; then
   step "Starting"
-  bin/llmstack up
+  bin/llmstack up || fail "the stack did not start: see above, and 'llmstack status'" 3
 else
   echo; echo "Prepared. Start with: $dir/bin/llmstack up"
 fi
@@ -612,7 +612,7 @@ If your internal network uses other addresses, edit those lines and run `sudo ll
 They are off by default. To use an SSH tunnel, set `ADMIN_PORTS=yes` in `/opt/llmstack/.env`, then:
 
 ```
-sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart
+sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart all
 ssh -L 3001:127.0.0.1:3001 -L 9090:127.0.0.1:9090 -L 8080:127.0.0.1:8080 <you>@<server>
 ```
 

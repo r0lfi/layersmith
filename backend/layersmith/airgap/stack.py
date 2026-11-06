@@ -130,7 +130,8 @@ def validate_conf(recipe: dict, image: str, policy: Policy, upload_url: str = ""
         f"{name}-open-webui|internal.webui_local|http://127.0.0.1:8080/health|200|Open WebUI answers inside its container",
         f"{name}-envoy|internal.router_health|http://router:{P['router_api']}/health|200|Semantic Router answers",
     ]
-    for model in recipe["models"]:
+    # A model that starts on demand is not running most of the time, and that is not a fault.
+    for model in (m for m in recipe["models"] if m["autostart"]):
         checks.append(f"{name}-envoy|internal.model.{model['alias']}|http://{model['service']}:{P['vllm']}/v1/models|"
                       f"{model['alias']}|vLLM '{model['alias']}' serves its local model")
     if "prometheus" in recipe["components"]:

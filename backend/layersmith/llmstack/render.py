@@ -220,7 +220,7 @@ def env_example(recipe: dict, policy=None) -> str:
         "# Admin ports: router API 8080, Prometheus 9090, Grafana 3001. yes publishes them on ADMIN_BIND (Podman; with",
         "# Docker, the choice made when building). 127.0.0.1 means an SSH tunnel only. To open them from other machines,",
         "# set ADMIN_BIND to this server's address and list those machines in AIRGAP_ADMIN_CIDRS. Then run:",
-        "# sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart",
+        "# sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart all",
         f"ADMIN_PORTS={'yes' if recipe['admin_ports'] else 'no'}",
         "ADMIN_BIND=127.0.0.1",
         "# Secrets are not kept here: setup.sh writes secrets/webui.env (WEBUI_SECRET_KEY) and",

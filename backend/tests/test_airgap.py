@@ -576,6 +576,34 @@ def test_llmstack_proposes_networks_when_env_has_none_and_refuses_the_internet(t
         assert refused.returncode != 0 and "AIRGAP_" in refused.stderr, bad
 
 
+def test_validation_mounts_every_volume_with_a_mode():
+    # `-v dir:/out,z` is not an option: Podman takes "/out,z" as the path, and the report cannot be assembled.
+    from layersmith.airgap.assets_path import VALIDATE
+
+    mounts = re.findall(r'-v "[^"]*AG_VOLUME_SUFFIX[^"]*"', VALIDATE.read_text())
+    assert len(mounts) >= 3 and all(re.search(r':(ro|rw)\$\{AG_VOLUME_SUFFIX:-\}"$', m) for m in mounts), mounts
+
+
+def test_validation_does_not_expect_models_that_start_on_demand():
+    recipe, files = stack_tree(strict_policy())
+    conf = files["airgap/validate.conf"][0]
+    for model in recipe["models"]:
+        assert (f"internal.model.{model['alias']}|" in conf) is model["autostart"], model["alias"]
+
+
+def test_a_status_that_cannot_be_read_does_not_fail_the_start():
+    script = (Path(render.__file__).with_name("assets") / "stack" / "llmstack").read_text()
+    assert "sleep 2; cmd_status || true" in script
+
+
+def test_setup_fails_when_the_stack_does_not_start():
+    from layersmith.llmstack import kit as stack_kit
+
+    script = stack_kit.setup_script(stack_name="llmstack", runtime="podman", vllm=None, images=[], models=[],
+                                    router_models=[], metadata=[], webui_port=3000)
+    assert 'bin/llmstack up || fail "the stack did not start' in script
+
+
 def test_setup_loads_the_firewall_by_default():
     from layersmith.llmstack import kit as stack_kit
 

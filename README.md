@@ -195,7 +195,7 @@ AIRGAP_ADMIN_CIDRS=10.20.0.20/32                   # who may open the admin port
 ```
 
 ```bash
-sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart
+sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart all
 ```
 
 | From the jump host | Address | Result |

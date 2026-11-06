@@ -255,7 +255,7 @@ internal network look up container names (DNS to the host) and nothing else.
 ### Who can reach what
 
 All of it is in `.env`; after a change, run
-`sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart`.
+`sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart all`.
 
 | Setting | Meaning | Default |
 |---|---|---|

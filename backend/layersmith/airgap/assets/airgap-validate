@@ -287,7 +287,7 @@ static="$STACK_DIR/airgap/validate-meta.json"
 chmod -R a+rX "$out" 2>/dev/null
 chmod a+w "$out" 2>/dev/null
 "$RT" run --rm --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint python3 \
-  -v "$probe_py:/airgap-probe.py:ro${AG_VOLUME_SUFFIX:-}" -v "$out:/out${AG_VOLUME_SUFFIX:-}" -e PROBE_OUT=/out \
+  -v "$probe_py:/airgap-probe.py:ro${AG_VOLUME_SUFFIX:-}" -v "$out:/out:rw${AG_VOLUME_SUFFIX:-}" -e PROBE_OUT=/out \
   "$AG_PROBE_IMAGE" /airgap-probe.py assemble || die "assembling the report failed"
 echo
 echo "Report: $out/report.json and $out/report.txt"

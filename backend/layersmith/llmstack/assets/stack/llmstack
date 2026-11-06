@@ -246,7 +246,8 @@ cmd_up() {
     start_service "${M_SERVICE[$alias]}" wait || echo "WARNING: $alias did not start; see: llmstack logs ${M_SERVICE[$alias]}" >&2
   done
   info "Open WebUI: http://$(hostname -f 2>/dev/null || hostname):$WEBUI_PORT  (admin login: secrets/webui.env)"
-  sleep 2; cmd_status
+  # What the status says is for reading: whether the stack started was decided above.
+  sleep 2; cmd_status || true
 }
 
 cmd_restart() {
@@ -303,6 +304,7 @@ if s.get("problem"):
     print(f"PROBLEM: {s['problem']}")
 print(f"(updated {s['updated_at']})")
 PY
+    [ -s "$STATUS_FILE" ] || echo "The sync service has not written its status yet."
   else
     echo "The sync service is not running: the router keeps its last configuration."
   fi
@@ -588,7 +590,7 @@ Edit these lines in \`$STACK_DIR/.env\`, then run \`sudo llmstack firewall apply
 - \`AIRGAP_CLIENT_CIDRS\`: who may open Open WebUI (empty: every internal network)
 - \`AIRGAP_DNS_SERVERS\`, \`AIRGAP_NTP_SERVERS\`: internal DNS and time servers
 - \`AIRGAP_HOST_EGRESS\`: \`host\` blocks the whole server, \`containers\` only the stack
-- \`ADMIN_PORTS\`, \`ADMIN_BIND\`, \`AIRGAP_ADMIN_CIDRS\`: the admin ports. Also run \`sudo llmstack install\` and \`sudo llmstack restart\`
+- \`ADMIN_PORTS\`, \`ADMIN_BIND\`, \`AIRGAP_ADMIN_CIDRS\`: the admin ports. Also run \`sudo llmstack install\` and \`sudo llmstack restart all\`
 
 ## Check it
 
