@@ -54,7 +54,15 @@ _TEMPLATE_POLICY = Policy(strict=False, internal_cidrs=["192.0.2.0/24", "2001:db
                           client_cidrs=["198.51.100.0/24", "2001:db8:1::/48"],
                           dns_servers=["203.0.113.53", "2001:db8::53"])
 SET_PLACEHOLDERS = {"allowed4": "@ALLOWED4@", "allowed6": "@ALLOWED6@", "clients4": "@CLIENTS4@",
-                    "clients6": "@CLIENTS6@", "dns4": "@DNS4@", "dns6": "@DNS6@"}
+                    "clients6": "@CLIENTS6@", "dns4": "@DNS4@", "dns6": "@DNS6@",
+                    "admin4": "@ADMIN4@", "admin6": "@ADMIN6@"}
+
+
+def admin_ports(recipe: dict) -> list[int]:
+    """Host ports of the admin services this stack has (published only with ADMIN_PORTS=yes in .env)."""
+    ports = [P["router_api"]]
+    ports += [P[c] for c in ("prometheus", "grafana") if c in recipe["components"]]
+    return ports
 
 
 def nft_template(recipe: dict) -> str:
@@ -67,7 +75,8 @@ def nft_template(recipe: dict) -> str:
     ifaces = firewall.stack_interfaces(recipe["name"])
     text = firewall.render(_TEMPLATE_POLICY, table=firewall.table_name(recipe["name"]),
                            interfaces=[ifaces["pattern"]], uids=[0], tcp_ports=[int(recipe["webui_port"])],
-                           title=f"Strict Air-Gap firewall for the LLM stack '{recipe['name']}'")
+                           title=f"Strict Air-Gap firewall for the LLM stack '{recipe['name']}'",
+                           admin_ports=admin_ports(recipe), admin_networks=["192.0.2.1/32", "2001:db8::1/128"])
     out, current = [], None
     for line in text.split("\n"):
         stripped = line.strip()
@@ -84,6 +93,7 @@ def nft_template(recipe: dict) -> str:
     text = text.replace("# Internal networks: allowed.",
                         "# Networks from .env (AIRGAP_*), filled in by llmstack firewall.\n# Internal networks: allowed.", 1)
     text = text.replace(f"tcp dport {{ {int(recipe['webui_port'])} }}", "tcp dport { @WEBUI_PORT@ }")
+    text = text.replace(f"proto-dst {{ {int(recipe['webui_port'])} }}", "proto-dst { @WEBUI_PORT@ }")
     return text.replace("meta skuid { 0 } jump host_egress", f"meta skuid {{ {UID_PLACEHOLDER} }} jump host_egress")
 
 
@@ -97,6 +107,8 @@ def env_lines(policy: Policy) -> list[str]:
         "# apply` proposes RFC 1918 + ULA + this server's own subnets and the resolvers in /etc/resolv.conf.",
         f"AIRGAP_INTERNAL_CIDRS={comma(policy.internal_cidrs)}",
         f"AIRGAP_CLIENT_CIDRS={comma(policy.client_cidrs)}",
+        "# Who may reach the admin ports directly when ADMIN_BIND is not 127.0.0.1 (empty: nobody, only an SSH tunnel).",
+        "AIRGAP_ADMIN_CIDRS=",
         f"AIRGAP_DNS_SERVERS={comma(policy.dns_servers)}",
         f"AIRGAP_NTP_SERVERS={comma(policy.ntp_servers)}",
         "# host: this whole server and its containers are blocked from the internet; containers: only the stack.",

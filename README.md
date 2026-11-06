@@ -174,6 +174,53 @@ and shows you the Containerfile it produced before anything is built.
 - **API first** — the web UI and the terminal client use the same HTTP API
   you can script against.
 
+## AI POC: who can reach what
+
+Only Open WebUI is published by default. `setup.sh` sets up this server's firewall
+from `/opt/llmstack/.env`, and `firewall/POLICY.md` says the result in plain words.
+Grafana, Prometheus and the router API stay closed until you open them there.
+
+**Example:** the server is `10.10.0.15` on `10.10.0.0/24`, and a jump host
+`10.20.0.20` is on another VLAN. Users on the server's network get Open WebUI, and
+only the jump host gets the admin ports:
+
+```bash
+# /opt/llmstack/.env
+WEBUI_BIND=10.10.0.15
+AIRGAP_INTERNAL_CIDRS=10.10.0.0/24,10.20.0.0/24    # what the server may reach
+AIRGAP_CLIENT_CIDRS=10.10.0.0/24,10.20.0.20/32     # who may open Open WebUI
+ADMIN_PORTS=yes
+ADMIN_BIND=10.10.0.15                              # 127.0.0.1 means SSH tunnel only
+AIRGAP_ADMIN_CIDRS=10.20.0.20/32                   # who may open the admin ports
+```
+
+```bash
+sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart
+```
+
+| From the jump host | Address | Result |
+|---|---|---|
+| Open WebUI | `http://server:3000` | allowed |
+| Grafana | `http://server:3001` | allowed; password in `secrets/grafana.env` |
+| Prometheus | `http://server:9090` | allowed; has no login |
+| Router API | `http://server:8080` | allowed |
+
+Every other machine on the server's network gets Open WebUI and nothing else, and
+machines on no list get nothing. Routing between VLANs is yours to arrange, and the
+server's own firewall decides the rest. The server's name works if it is in your DNS.
+
+Admin traffic is plain HTTP, including Grafana's password. Keep the list short, or
+use an SSH tunnel with `ADMIN_BIND=127.0.0.1`:
+
+```bash
+ssh -L 3001:127.0.0.1:3001 -L 9090:127.0.0.1:9090 -L 8080:127.0.0.1:8080 you@server
+# then http://localhost:3001 (Grafana), :9090 (Prometheus), :8080 (router API)
+```
+
+This is for a rootful install (`sudo bash setup.sh`). With Podman, all of it is set
+in `.env` with no rebuild. For rootless and more, see
+[docs/llm-stack.md](docs/llm-stack.md#who-can-reach-what).
+
 ## Screenshots
 
 | Dashboard | Create image wizard |

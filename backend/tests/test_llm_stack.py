@@ -334,7 +334,19 @@ def test_admin_ports_bind_to_localhost_only():
     compose = yaml.safe_load(files["compose.yaml"][0])
     for name in ("router", "prometheus", "grafana"):
         assert compose["services"][name]["ports"][0].startswith("${ADMIN_BIND}:"), name
-    assert "ADMIN_BIND=127.0.0.1" in files[".env.example"][0]
+    assert "ADMIN_BIND=127.0.0.1" in files[".env.example"][0] and "ADMIN_PORTS=yes" in files[".env.example"][0]
+    assert "AIRGAP_ADMIN_CIDRS=\n" in files[".env.example"][0]            # nobody, until someone is listed
+
+
+def test_admin_ports_are_off_by_default_and_set_in_env():
+    _, files = tree()
+    assert "ADMIN_PORTS=no" in files[".env.example"][0]
+    grafana = files["quadlet/llmstack-grafana.container"][0]
+    assert "@ADMIN@PublishPort=@ADMIN_BIND@:3001:3000" in grafana and "@ADMIN@Network=llmstack-public.network" in grafana
+    assert "\nPublishPort=" not in grafana                                # only llmstack install can turn it on
+    # Open WebUI is published whatever the admin ports do.
+    webui = files["quadlet/llmstack-open-webui.container"][0]
+    assert "\nNetwork=llmstack-public.network" in webui and "@ADMIN@" not in webui
 
 
 def test_lightweight_models_that_do_not_autostart_are_on_demand():
@@ -428,7 +440,8 @@ def test_quadlet_accepts_the_generated_units(tmp_path):
             if path.startswith("quadlet/"):
                 text = (text.replace("@LLMSTACK_DIR@", "/opt/llmstack").replace("@LLMSTACK_MODELS_DIR@", "/opt/m")
                         .replace("@LLMSTACK_CACHE_DIR@", "/opt/c").replace("@WEBUI_BIND@", "0.0.0.0")
-                        .replace("@WEBUI_PORT@", "3000").replace("@LLMSTACK_MODEL_START_SECONDS@", "900"))
+                        .replace("@WEBUI_PORT@", "3000").replace("@LLMSTACK_MODEL_START_SECONDS@", "900")
+                        .replace("@ADMIN@", "").replace("@ADMIN_BIND@", "10.10.0.15"))
                 (units / Path(path).name).write_text(text)
         out = tmp_path / profile / "out"
         out.mkdir()

@@ -59,6 +59,8 @@ MODELS_DIR=$(conf LLMSTACK_MODELS_DIR "$STACK_DIR/models")
 CACHE_DIR=$(conf LLMSTACK_CACHE_DIR "$STACK_DIR/cache")
 WEBUI_PORT=$(conf WEBUI_PORT 3000)
 WEBUI_BIND=$(conf WEBUI_BIND 0.0.0.0)
+ADMIN_PORTS=$(conf ADMIN_PORTS no)
+ADMIN_BIND=$(conf ADMIN_BIND 127.0.0.1)
 START_SECONDS=$(conf LLMSTACK_MODEL_START_SECONDS 900)
 DRAIN_FILE=config/router/drain
 STATUS_FILE=config/router/status.json
@@ -136,7 +138,7 @@ stop_service() {
 
 drain_add() { mkdir -p config/router; grep -qx "$1" "$DRAIN_FILE" 2>/dev/null || echo "$1" >> "$DRAIN_FILE"; }
 drain_remove() { [ -f "$DRAIN_FILE" ] && { grep -vx "$1" "$DRAIN_FILE" > "$DRAIN_FILE.tmp"; mv -f "$DRAIN_FILE.tmp" "$DRAIN_FILE"; }; return 0; }
-routed() { grep -A40 '"ready"' "$STATUS_FILE" 2>/dev/null | sed -n '/"ready"/,/]/p' | grep -q "\"$1\""; }
+routed() { grep -A40 '"ready"' "$STATUS_FILE" 2>/dev/null | sed -n '/"ready"/,/]/p' | grep "\"$1\"" >/dev/null; }
 
 # What the router itself serves: its /v1/models comes from the configuration it has loaded, so this
 # also covers the time it needs to reload (re-embedding the routing examples takes a while on CPU).
@@ -176,6 +178,18 @@ check_memory() {  # alias -> 0 when its budget is free on every GPU it uses
 
 # ----------------------------------------------------------------- commands
 
+admin_check() {  # refuse an .env that would not do what it says
+  case "$ADMIN_PORTS" in yes|no) ;; *) die "ADMIN_PORTS must be yes or no (in .env)" ;; esac
+  [ "$ADMIN_PORTS" = yes ] || return 0
+  [[ "$ADMIN_BIND" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || die "ADMIN_BIND must be an IPv4 address (in .env), not '$ADMIN_BIND'"
+  case "$ADMIN_BIND" in
+    127.*|0.0.0.0) ;;
+    *) # Not `ip | grep -q` under pipefail: grep stops early, ip dies of SIGPIPE, and the check fails at random.
+       local addresses; addresses=$(ip -o -4 addr show 2>/dev/null)
+       grep -q " $ADMIN_BIND/" <<<"$addresses" || die "ADMIN_BIND $ADMIN_BIND is not an address of this server" ;;
+  esac
+}
+
 cmd_install() {
   mkdir -p "$CACHE_DIR" config/router secrets
   for alias in "${ALIASES[@]}"; do mkdir -p "$CACHE_DIR/$alias"; done
@@ -195,10 +209,14 @@ cmd_install() {
   esc_dir=$(printf '%s' "$STACK_DIR" | sed 's/[&|]/\\&/g')
   esc_models=$(printf '%s' "$MODELS_DIR" | sed 's/[&|]/\\&/g')
   esc_cache=$(printf '%s' "$CACHE_DIR" | sed 's/[&|]/\\&/g')
+  admin_check
+  local admin_lines='/^@ADMIN@/d'
+  [ "$ADMIN_PORTS" = yes ] && admin_lines='s/^@ADMIN@//'
   for unit in quadlet/*; do
     sed -e "s|@LLMSTACK_DIR@|$esc_dir|g" -e "s|@LLMSTACK_MODELS_DIR@|$esc_models|g" \
         -e "s|@LLMSTACK_CACHE_DIR@|$esc_cache|g" -e "s|@WEBUI_BIND@|$WEBUI_BIND|g" \
         -e "s|@WEBUI_PORT@|$WEBUI_PORT|g" -e "s|@LLMSTACK_MODEL_START_SECONDS@|$START_SECONDS|g" \
+        -e "$admin_lines" -e "s|@ADMIN_BIND@|$ADMIN_BIND|g" \
         "$unit" > "$UNIT_DIR/$(basename "$unit")"
   done
   "${SYSTEMCTL[@]}" daemon-reload || die "systemctl daemon-reload failed"
@@ -489,6 +507,7 @@ fw_values() {  # fill AIRGAP_* from .env, proposing and saving what is missing
   [ -n "$AG_CLIENTS" ] || AG_CLIENTS=$AG_INTERNAL
   AG_DNS=$(conf AIRGAP_DNS_SERVERS '')
   AG_NTP=$(conf AIRGAP_NTP_SERVERS '')
+  AG_ADMIN=$(conf AIRGAP_ADMIN_CIDRS '')
   AG_EGRESS=$(conf AIRGAP_HOST_EGRESS host)
   case "$AG_EGRESS" in containers|host) ;; *) die "AIRGAP_HOST_EGRESS must be containers or host" ;; esac
 }
@@ -496,17 +515,19 @@ fw_values() {  # fill AIRGAP_* from .env, proposing and saving what is missing
 fw_render() {
   [ -f "$FW_TEMPLATE" ] || die "$FW_TEMPLATE is missing (kit from an older LayerSmith)"
   fw_values
-  local a4 a6 c4 c6 d4 d6 owner expr=()
+  local a4 a6 c4 c6 d4 d6 m4 m6 owner expr=()
   # die in $(...) only leaves the subshell: every list is checked explicitly.
   # DNS servers are not in the allowed set: they get port 53 from their own rule, nothing more.
   a4=$(fw_list 4 "$AG_INTERNAL,$AG_NTP") || exit 1; a6=$(fw_list 6 "$AG_INTERNAL,$AG_NTP") || exit 1
   c4=$(fw_list 4 "$AG_CLIENTS") || exit 1; c6=$(fw_list 6 "$AG_CLIENTS") || exit 1
   d4=$(fw_list 4 "$AG_DNS") || exit 1; d6=$(fw_list 6 "$AG_DNS") || exit 1
+  m4=$(fw_list 4 "$AG_ADMIN") || exit 1; m6=$(fw_list 6 "$AG_ADMIN") || exit 1
   [ -n "$a4$a6" ] || die "AIRGAP_INTERNAL_CIDRS is empty: nothing internal would be reachable"
-  for pair in "ALLOWED4=$a4" "ALLOWED6=$a6" "CLIENTS4=$c4" "CLIENTS6=$c6" "DNS4=$d4" "DNS6=$d6"; do
+  for pair in "ALLOWED4=$a4" "ALLOWED6=$a6" "CLIENTS4=$c4" "CLIENTS6=$c6" "DNS4=$d4" "DNS6=$d6" "ADMIN4=$m4" "ADMIN6=$m6"; do
     if [ -n "${pair#*=}" ]; then expr+=(-e "s|@${pair%%=*}@|${pair#*=}|"); else expr+=(-e "/@${pair%%=*}@/d"); fi
   done
   expr+=(-e "s|@WEBUI_PORT@|$WEBUI_PORT|")
+  [ "$ADMIN_PORTS" = yes ] || expr+=(-e "/# admin port$/d")
   owner=$(stat -c %u "$STACK_DIR")
   if [ "$AG_EGRESS" = host ]; then
     expr+=(-e "s|meta skuid { @ROOTLESS_UIDS@ } jump host_egress|jump host_egress|")
@@ -522,8 +543,16 @@ fw_summary() {
   echo "    internal networks (allowed destinations): $AG_INTERNAL"
   echo "    clients of Open WebUI (port $WEBUI_PORT):   ${CONF[AIRGAP_CLIENT_CIDRS]:-every internal network}"
   echo "    DNS servers:                              ${AG_DNS:-none (containers resolve only each other)}"
+  echo "    admin ports:                              $(fw_admin)"
   echo "    covers:                                   $(fw_scope)"
   echo "    everything else, IPv4 and IPv6: blocked. Change these in $STACK_DIR/.env (AIRGAP_*)."
+}
+
+fw_admin() {
+  if [ "$ADMIN_PORTS" != yes ]; then echo "not published"
+  elif [[ "$ADMIN_BIND" == 127.* ]]; then echo "on $ADMIN_BIND: SSH tunnel only"
+  elif [ -z "$AG_ADMIN" ]; then echo "on $ADMIN_BIND, but AIRGAP_ADMIN_CIDRS is empty: nobody may reach them"
+  else echo "on $ADMIN_BIND, from $AG_ADMIN"; fi
 }
 
 fw_scope() {
@@ -549,6 +578,7 @@ attempt is counted and logged.
 | $WHO | **everything else, including the internet** | **blocked and logged** |
 | Clients: ${AG_CLIENTS} | Open WebUI, port $WEBUI_PORT | allowed |
 | Any other client | Open WebUI, port $WEBUI_PORT | blocked |
+| Admin ports (router API, Prometheus, Grafana) | $(fw_admin) | everyone else is blocked |
 
 ## Change it
 
@@ -558,6 +588,7 @@ Edit these lines in \`$STACK_DIR/.env\`, then run \`sudo llmstack firewall apply
 - \`AIRGAP_CLIENT_CIDRS\`: who may open Open WebUI (empty: every internal network)
 - \`AIRGAP_DNS_SERVERS\`, \`AIRGAP_NTP_SERVERS\`: internal DNS and time servers
 - \`AIRGAP_HOST_EGRESS\`: \`host\` blocks the whole server, \`containers\` only the stack
+- \`ADMIN_PORTS\`, \`ADMIN_BIND\`, \`AIRGAP_ADMIN_CIDRS\`: the admin ports. Also run \`sudo llmstack install\` and \`sudo llmstack restart\`
 
 ## Check it
 
@@ -585,7 +616,8 @@ fw_zone_apply() {
   local bridge zone changed=0
   bridge=$(fw_bridge); [ -n "$bridge" ] || die "no InterfaceName in quadlet/$NAME-internal.network"
   zone=${bridge%i}
-  if ! firewall-cmd --permanent --get-zones | tr ' ' '\n' | grep -qx "$zone"; then
+  local zones; zones=$(firewall-cmd --permanent --get-zones)   # a variable: see admin_check on pipefail
+  if ! tr ' ' '\n' <<<"$zones" | grep -x "$zone" >/dev/null; then
     firewall-cmd --permanent --new-zone="$zone" >/dev/null || die "firewalld: could not create zone $zone"; changed=1
   fi
   if ! firewall-cmd --permanent --zone="$zone" --query-interface="$bridge" >/dev/null 2>&1; then
@@ -603,7 +635,8 @@ fw_zone_remove() {
   local bridge zone
   bridge=$(fw_bridge); [ -n "$bridge" ] || return 0
   zone=${bridge%i}
-  firewall-cmd --permanent --get-zones | tr ' ' '\n' | grep -qx "$zone" || return 0
+  local zones; zones=$(firewall-cmd --permanent --get-zones)
+  tr ' ' '\n' <<<"$zones" | grep -x "$zone" >/dev/null || return 0
   firewall-cmd --permanent --delete-zone="$zone" >/dev/null && firewall-cmd --reload >/dev/null
 }
 

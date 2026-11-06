@@ -252,6 +252,42 @@ in plain words (`llmstack firewall explain`). `--no-firewall` skips it. Also:
 On a host with firewalld, the same step adds a small zone that lets the stack's
 internal network look up container names (DNS to the host) and nothing else.
 
+### Who can reach what
+
+All of it is in `.env`; after a change, run
+`sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart`.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `WEBUI_BIND`, `WEBUI_PORT` | where Open WebUI is published | every interface, the port you chose |
+| `AIRGAP_CLIENT_CIDRS` | who may open Open WebUI | every internal network |
+| `ADMIN_PORTS` | publish router API 8080, Prometheus 9090, Grafana 3001 | `no`, or `yes` if ticked when building |
+| `ADMIN_BIND` | the address they are published on | `127.0.0.1`: SSH tunnel only |
+| `AIRGAP_ADMIN_CIDRS` | who may open them directly | empty: nobody |
+
+The two client lists are separate, and each applies only to its own ports. The
+rules match the published port, because Open WebUI and the router API both use
+port 8080 inside their containers. `ADMIN_BIND` must be an address of this server.
+
+Routing between networks is yours to arrange. With `AIRGAP_INTERNAL_CIDRS` you limit
+what the server may start connections to; replies to a client are always allowed.
+SSH is not governed by this firewall: on firewalld it follows your zone settings.
+
+**Rootless Podman on firewalld:** firewalld refuses these ports too, also from
+listed clients, and a rootless install does not open them. Open the ones you use,
+and the stack's firewall still limits them to the lists above:
+
+```bash
+sudo firewall-cmd --permanent --add-port=3000/tcp --add-port=3001/tcp --add-port=8080/tcp --add-port=9090/tcp
+sudo firewall-cmd --reload
+```
+
+A rootful install, `sudo bash setup.sh`, needs none of this.
+
+With Docker, `ADMIN_PORTS` does not change which ports are published: that is the
+choice made when building. The optional AIRGAP-STRICT profile has its own rules, and
+does not read these settings.
+
 For a security review, each kit also carries the optional **AIRGAP-STRICT**
 profile in `network-security/` (Ansible role with automatic rollback, rule
 documents, test report), shown on the build page. It replaces the firewall

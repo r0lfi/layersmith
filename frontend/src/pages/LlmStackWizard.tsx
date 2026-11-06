@@ -379,7 +379,7 @@ export default function LlmStackWizard({ onLeave }: { onLeave: () => void }) {
           ))}
           <label className="check" style={{ display: "block", marginTop: "0.6rem" }}>
             <input type="checkbox" checked={request.admin_ports} onChange={(e) => update({ admin_ports: e.target.checked })} />
-            <span>Publish admin ports on 127.0.0.1 (router API 8080, Prometheus 9090, Grafana 3001) — for an SSH tunnel</span>
+            <span>Publish admin ports on 127.0.0.1 (router API 8080, Prometheus 9090, Grafana 3001), for an SSH tunnel. You can change this later in .env on the server</span>
           </label>
           <Field label="Open WebUI port on the host (the only service published by default)">
             <input type="number" value={request.webui_port} onChange={(e) => update({ webui_port: Number(e.target.value) })} />

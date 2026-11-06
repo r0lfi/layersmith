@@ -519,6 +519,36 @@ def test_policy_says_in_plain_words_what_is_allowed_and_blocked(tmp_path):
     assert "Clients: 10.20.30.0/24 | Open WebUI, port 3100" in text and "journalctl -k --grep ls-airgap" in text
 
 
+def _firewall_show(kit, environ):
+    return subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ,
+                          capture_output=True, text=True, check=True).stdout
+
+
+def test_admin_ports_have_their_own_client_list_and_are_gone_when_off(tmp_path):
+    base = {"AIRGAP_INTERNAL_CIDRS": "10.10.0.0/24,10.20.0.0/24", "AIRGAP_CLIENT_CIDRS": "10.10.0.0/24",
+            "WEBUI_PORT": "3100"}
+    _, kit, environ = llmstack_kit(tmp_path, {**base, "ADMIN_PORTS": "yes", "AIRGAP_ADMIN_CIDRS": "10.20.0.20/32"})
+    text = _firewall_show(kit, environ)
+    assert "elements = { 10.20.0.20/32 }" in text
+    # Open WebUI and the router API are both 8080 inside: the rules must use the published port.
+    assert "ct original proto-dst { 3100 } ip saddr @clients4 accept" in text
+    assert "ct original proto-dst { 3001, 8080, 9090 } ip saddr @admin4 accept" in text
+    assert "ct status dnat ip saddr" not in text                         # no rule for every published port
+    assert "tcp dport { 3001, 8080, 9090 } ip saddr @admin4 accept" in text
+    nft_ok(text)
+    (kit / ".env").write_text((kit / ".env").read_text().replace("ADMIN_PORTS=yes", "ADMIN_PORTS=no"))
+    off = _firewall_show(kit, environ)
+    assert "proto-dst { 3001" not in off and "tcp dport { 3001" not in off and "# admin port" not in off
+    nft_ok(off)
+
+
+def test_admin_list_refuses_the_whole_internet(tmp_path):
+    _, kit, environ = llmstack_kit(tmp_path, {"AIRGAP_INTERNAL_CIDRS": "10.10.0.0/24", "ADMIN_PORTS": "yes",
+                                              "AIRGAP_ADMIN_CIDRS": "0.0.0.0/0"})
+    run = subprocess.run(["bash", "bin/llmstack", "firewall", "show"], cwd=kit, env=environ, capture_output=True, text=True)
+    assert run.returncode != 0 and "whole internet" in run.stderr
+
+
 def test_a_public_resolver_is_never_proposed(tmp_path):
     _, kit, environ = llmstack_kit(tmp_path, {})
     script = (kit / "bin/llmstack").read_text()

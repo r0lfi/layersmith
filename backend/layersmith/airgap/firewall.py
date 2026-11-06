@@ -41,6 +41,8 @@ TABLE_RE = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,14}\*?$")
 COUNTERS = ("egress_blocked", "dns_blocked", "ingress_blocked", "host_egress_blocked")
 LOG_PREFIX = "ls-airgap"
+#: Lines that apply only when the admin ports are published; llmstack removes them otherwise.
+ADMIN_MARK = "# admin port"
 #: Interface patterns of a whole container host (the LayerSmith host's own firewall).
 HOST_BRIDGES = ("docker0", "br-*", "podman*", "cni-*")
 
@@ -67,7 +69,8 @@ def _drop(counter: str, what: str) -> list[str]:
 
 
 def render(policy: Policy, *, table: str = "layersmith_airgap", interfaces=HOST_BRIDGES, uids=(),
-           tcp_ports=(), udp_ports=(), host_egress: str | None = None, title: str = "") -> str:
+           tcp_ports=(), udp_ports=(), host_egress: str | None = None, title: str = "",
+           admin_ports=(), admin_networks=()) -> str:
     """The nftables ruleset as text (nft -f). Raises ValueError on input that would not be safe to load."""
     if not TABLE_RE.match(table):
         raise ValueError(f"nftables table name {table!r} is not valid")
@@ -77,6 +80,7 @@ def render(policy: Policy, *, table: str = "layersmith_airgap", interfaces=HOST_
             raise ValueError(f"interface pattern {iface!r} is not valid")
     uids = [int(u) for u in uids]
     tcp_ports = sorted({int(p) for p in tcp_ports})
+    admin_ports = sorted({int(p) for p in admin_ports})
     udp_ports = sorted({int(p) for p in udp_ports})
     mode = host_egress or policy.host_egress
     errors, _ = policy.problems() if policy.strict else ([], [])
@@ -111,6 +115,9 @@ def render(policy: Policy, *, table: str = "layersmith_airgap", interfaces=HOST_
     out += _set("allowed4", "ipv4_addr", allowed4) + _set("allowed6", "ipv6_addr", allowed6)
     out += _set("clients4", "ipv4_addr", clients4) + _set("clients6", "ipv6_addr", clients6)
     out += _set("dns4", "ipv4_addr", dns4) + _set("dns6", "ipv6_addr", dns6)
+    if admin_ports:
+        out += _set("admin4", "ipv4_addr", [n for n in admin_networks if ":" not in n])
+        out += _set("admin6", "ipv6_addr", [n for n in admin_networks if ":" in n])
 
     def egress_rules(counter: str, what: str) -> list[str]:
         return [
@@ -138,10 +145,19 @@ def render(policy: Policy, *, table: str = "layersmith_airgap", interfaces=HOST_
         out += egress_rules("egress_blocked", "egress")
         out += ["    }", "", "    chain to_containers {", "        ct state established,related accept"]
         out += [f"        iifname {m} accept" for m in managed]
-        out += ["        ct status dnat ip saddr @clients4 accept",
-                "        ct status dnat ip6 saddr @clients6 accept",
-                *_drop("ingress_blocked", "ingress"),
-                "    }"]
+        if admin_ports:
+            # Per published port, not per container port: Open WebUI and the router API are both 8080 inside.
+            published = "meta l4proto tcp ct status dnat ct original proto-dst"
+            listed = "{ " + ", ".join(map(str, tcp_ports)) + " }"
+            admin = "{ " + ", ".join(map(str, admin_ports)) + " }"
+            out += [f"        {published} {listed} ip saddr @clients4 accept",
+                    f"        {published} {listed} ip6 saddr @clients6 accept",
+                    f"        {published} {admin} ip saddr @admin4 accept {ADMIN_MARK}",
+                    f"        {published} {admin} ip6 saddr @admin6 accept {ADMIN_MARK}"]
+        else:
+            out += ["        ct status dnat ip saddr @clients4 accept",
+                    "        ct status dnat ip6 saddr @clients6 accept"]
+        out += [*_drop("ingress_blocked", "ingress"), "    }"]
 
     if tcp_ports or udp_ports:
         out += ["", "    chain input {", "        type filter hook input priority filter - 10; policy accept;",
@@ -154,6 +170,13 @@ def render(policy: Policy, *, table: str = "layersmith_airgap", interfaces=HOST_
                     f"        {proto} dport {listed} ip6 saddr @clients6 accept",
                     f"        {proto} dport {listed} counter name ingress_blocked",
                     f"        {proto} dport {listed} drop"]
+        if admin_ports:
+            # Rootless Podman: a published port is a socket on the host.
+            listed = "{ " + ", ".join(map(str, admin_ports)) + " }"
+            out += [f"        tcp dport {listed} ip saddr @admin4 accept {ADMIN_MARK}",
+                    f"        tcp dport {listed} ip6 saddr @admin6 accept {ADMIN_MARK}",
+                    f"        tcp dport {listed} counter name ingress_blocked {ADMIN_MARK}",
+                    f"        tcp dport {listed} drop {ADMIN_MARK}"]
         out += ["    }"]
 
     if mode == "host" or uids:

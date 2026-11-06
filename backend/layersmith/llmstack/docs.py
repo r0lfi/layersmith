@@ -25,11 +25,10 @@ def markdown(recipe: dict, image: str) -> str:
                      f"{', '.join(g['autostart']) or '-'} | {g['autostart_gib']} GiB ({int(g['autostart_fraction'] * 100)}%) |"
                      for g in recipe["plan"]["per_gpu"])
     warnings = "\n".join(f"- {w}" for w in recipe["warnings"]) or "- none"
-    admin = ("Router API `127.0.0.1:8080`, Prometheus `127.0.0.1:9090` and Grafana `127.0.0.1:3001` are "
-             "published on the host for administrators (SSH tunnel: `ssh -L 3001:127.0.0.1:3001 <server>`)."
+    admin = ("Router API, Prometheus and Grafana are published on `127.0.0.1`, for an SSH tunnel"
              if recipe["admin_ports"] else
-             "Only Open WebUI is published. Router API, Prometheus and Grafana stay on the internal network; "
-             "rebuild with *admin ports* to publish them on 127.0.0.1.")
+             "Only Open WebUI is published. Router API, Prometheus and Grafana stay on the internal network")
+    admin += ". To change this, see `ADMIN_PORTS` in `.env`, and the guide in `INSTALL.md`."
     return f"""# {catalog.PROFILE['name']}: {recipe['name']}
 
 {catalog.PROFILE['description']}

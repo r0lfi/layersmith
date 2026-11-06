@@ -607,6 +607,27 @@ AIRGAP_DNS_SERVERS=...      your internal DNS servers
 
 If your internal network uses other addresses, edit those lines and run `sudo llmstack firewall apply`.
 
+## Reach Grafana, Prometheus and the router API
+
+They are off by default. To use an SSH tunnel, set `ADMIN_PORTS=yes` in `/opt/llmstack/.env`, then:
+
+```
+sudo llmstack install && sudo llmstack firewall apply && sudo llmstack restart
+ssh -L 3001:127.0.0.1:3001 -L 9090:127.0.0.1:9090 -L 8080:127.0.0.1:8080 <you>@<server>
+```
+
+Then open `http://localhost:3001` (Grafana; the password is in `/opt/llmstack/secrets/grafana.env`) and
+`http://localhost:9090` (Prometheus). The router API is on `http://localhost:8080`.
+
+To open them from other machines, without a tunnel, also set:
+
+```
+ADMIN_BIND=<this server's address>
+AIRGAP_ADMIN_CIDRS=<the machines allowed, such as your jump host>
+```
+
+Everyone else is blocked by this server's firewall. Routing between your networks is yours to arrange.
+
 For a security review, `/opt/llmstack/network-security/` holds the optional AIRGAP-STRICT profile:
 an Ansible role with automatic rollback, rule documents and a test report. See its README.md.
 It replaces this firewall: `sudo llmstack firewall remove`, apply the role, and from then on run
