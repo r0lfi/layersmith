@@ -7,15 +7,15 @@ from rich.text import Text
 from textual import on
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical, VerticalScroll
+from textual.containers import Horizontal, VerticalScroll
 from textual.screen import Screen
 from textual.widgets import Button, DataTable, Footer, Select, Static, TabbedContent, TabPane, TextArea
 
 from layersmith_client import ops
 from layersmith_client.api import ClientError
 from layersmith_client.text import (
-    BUILD_ACTIVE, BUILD_FINISHED, CHECK_TONE, SEVERITIES, SEVERITY_TONE, check_status, clean, format_bytes,
-    format_duration, format_when, security_status, severity_summary,
+    BUILD_ACTIVE, CHECK_TONE, SEVERITIES, SEVERITY_TONE, check_status, clean, format_bytes,
+    format_when, security_status,
 )
 from layersmith_client.tui.app import AppHeader
 from layersmith_client.tui.theme import STYLE, badge, safe, safe_block
@@ -24,7 +24,7 @@ from layersmith_client.tui.views import (
     start_build_dialog,
 )
 from layersmith_client.tui.widgets import (
-    ConfirmScreen, DownloadScreen, LogPanel, Panel, PromptScreen, TextScreen, facts,
+    ConfirmScreen, DownloadScreen, LogPanel, PromptScreen, TextScreen, facts,
 )
 
 

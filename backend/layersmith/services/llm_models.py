@@ -319,11 +319,8 @@ class ModelService:
     @staticmethod
     def _verify(path: Path, entry: dict) -> str:
         """sha256 of a downloaded file, after checking it against Hugging Face's own id."""
-        digest = hashlib.sha256()
         with open(path, "rb") as handle:
-            for chunk in iter(lambda: handle.read(READ_CHUNK), b""):
-                digest.update(chunk)
-        checksum = digest.hexdigest()
+            checksum = hashlib.file_digest(handle, "sha256").hexdigest()
         if entry.get("expected_sha256"):
             if checksum != entry["expected_sha256"]:
                 path.unlink(missing_ok=True)

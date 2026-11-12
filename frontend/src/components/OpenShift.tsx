@@ -1,40 +1,11 @@
 import { api, Build, formatBytes, formatDecimalBytes, OpenShiftTestRow } from "../api";
 import { Banner, Card } from "./ui";
-import { CodeBlock } from "./Training";
+import { CheckList, CodeBlock } from "./Training";
 import { DownloadAllButton } from "./DownloadAll";
 
-const STATUS_ICON: Record<string, string> = { passed: "✓", failed: "✕", not_run: "–" };
-
+/** OpenShift and opencode check rows: the user they ran as goes next to the label. */
 export function CheckRows({ rows }: { rows: OpenShiftTestRow[] }) {
-  return (
-    <div className="checks">
-      {rows.map((row) => (
-        <details key={row.id} className={`check-row ${row.status}`}>
-          <summary>
-            <span className="check-icon" aria-hidden="true">{STATUS_ICON[row.status]}</span>
-            <span className="check-label">{row.label} <span className="faint">· as {row.runs_as}</span></span>
-            <span className="check-summary faint">{row.summary}</span>
-          </summary>
-          <div className="check-body">
-            <p className="faint">{row.what}</p>
-            {row.steps.length > 0 && (
-              <table className="table">
-                <tbody>
-                  {row.steps.map((step, index) => (
-                    <tr key={index}>
-                      <td data-label="Step">{step.name}</td>
-                      <td data-label="Result" className={step.status === "failed" ? "warn-text" : ""}>{step.status}</td>
-                      <td data-label="Detail" className="faint">{step.detail}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </details>
-      ))}
-    </div>
-  );
+  return <CheckList rows={rows.map((row) => ({ ...row, note: `as ${row.runs_as}`, text: row.what }))} />;
 }
 
 /** Everything a finished OpenShift Admin Toolkit build shows on its page. */

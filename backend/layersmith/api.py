@@ -304,9 +304,8 @@ def _aiml_detail(build: Build, backend: str = "podman") -> dict | None:
     results = (build.checks or {}).get("results") or {}
     basic = (results.get("basic") or {}).get("info") or {}
     reported = results.get("slurm") or results.get("gpu")
-    archive = Path(build.export_path).name if build.export_path else _aiml_archive_name(build)
-    exports = {"primary": {"format": "OCI archive (podman save --format oci-archive)" if backend == "podman"
-                           else "Docker archive (docker save)",
+    archive = _archive_name(build)
+    exports = {"primary": {"format": _archive_format(backend),
                            "archive": archive, "size": build.export_size, "sha256": build.export_sha256,
                            "available": _downloadable(build.export_path)}}
     for fmt, entry in ((build.aiml or {}).get("exports") or {}).items():
@@ -353,15 +352,13 @@ def _openshift_detail(build: Build, backend: str = "podman") -> dict | None:
     if recipe is None:
         return None
     image = build.image_ref or "IMAGE"
-    archive = Path(build.export_path).name if build.export_path else _aiml_archive_name(build)
+    archive = _archive_name(build)
     tests = openshift_checks.summarise(build.status, build.checks)
     base = f"/api/builds/{build.id}"
     downloads = []
     if build.status == "ready" and _downloadable(build.export_path):
         downloads = [
-            {"name": archive, "kind": "part", "size": build.export_size, "sha256": build.export_sha256,
-             "url": f"{base}/download/export"},
-            {"name": f"{archive}.sha256", "kind": "checksum", "url": f"{base}/download/export.sha256"},
+            *_export_downloads(build, archive),
             {"name": openshift_host.INSTALLER, "kind": "script",
              "url": f"{base}/openshift/files/{openshift_host.INSTALLER}"},
             {"name": f"{openshift_docs.CONTAINER}.ini", "kind": "script",
@@ -373,8 +370,7 @@ def _openshift_detail(build: Build, backend: str = "podman") -> dict | None:
         "tests": tests["rows"],
         "tools_installed": tests["tools"],
         "archive": archive,
-        "archive_format": ("OCI archive (podman save --format oci-archive)" if backend == "podman"
-                           else "Docker archive (docker save)"),
+        "archive_format": _archive_format(backend),
         "commands": openshift_docs.commands(recipe, image, archive),
         "distrobox_ini": openshift_docs.distrobox_ini(recipe, image),
         "downloads": downloads,
@@ -390,15 +386,13 @@ def _opencode_detail(build: Build, backend: str = "podman") -> dict | None:
     if recipe is None:
         return None
     image = build.image_ref or "IMAGE"
-    archive = Path(build.export_path).name if build.export_path else _aiml_archive_name(build)
+    archive = _archive_name(build)
     tests = opencode_checks.summarise(build.status, build.checks)
     base = f"/api/builds/{build.id}"
     downloads = []
     if build.status == "ready" and _downloadable(build.export_path):
         downloads = [
-            {"name": archive, "kind": "part", "size": build.export_size, "sha256": build.export_sha256,
-             "url": f"{base}/download/export"},
-            {"name": f"{archive}.sha256", "kind": "checksum", "url": f"{base}/download/export.sha256"},
+            *_export_downloads(build, archive),
             {"name": opencode_docs.INSTALLER, "kind": "script", "url": f"{base}/opencode/files/{opencode_docs.INSTALLER}"},
             {"name": "README.md", "kind": "script", "url": f"{base}/opencode/files/README.md"},
             {"name": "opencode.json", "kind": "script", "url": f"{base}/opencode/files/opencode.json"},
@@ -408,8 +402,7 @@ def _opencode_detail(build: Build, backend: str = "podman") -> dict | None:
         "tests": tests["rows"],
         "tools_installed": tests["tools"],
         "archive": archive,
-        "archive_format": ("OCI archive (podman save --format oci-archive)" if backend == "podman"
-                           else "Docker archive (docker save)"),
+        "archive_format": _archive_format(backend),
         "commands": opencode_docs.commands(recipe, image, archive),
         "site_config": (opencode_render.ASSET_DIR / "etc" / "opencode.json").read_text(encoding="utf-8"),
         "downloads": downloads,
@@ -425,10 +418,39 @@ OPENSHIFT_FILES = {"README.md": "text/markdown", f"{openshift_docs.CONTAINER}.in
                    "versions.json": "application/json", "checks.json": "application/json"}
 
 
-def _aiml_archive_name(build: Build) -> str:
+def _archive_name(build: Build) -> str:
+    """The export's file name, or the name it will get once exported."""
+    if build.export_path:
+        return Path(build.export_path).name
     from layersmith.core.spec import export_filename
 
     return export_filename((build.image_ref or "image:1.0.0").rsplit(":", 1)[0], build.version)
+
+
+def _archive_format(backend: str) -> str:
+    return "OCI archive (podman save --format oci-archive)" if backend == "podman" else "Docker archive (docker save)"
+
+
+def _export_downloads(build: Build, archive: str) -> list[dict]:
+    base = f"/api/builds/{build.id}/download"
+    return [{"name": archive, "kind": "part", "size": build.export_size, "sha256": build.export_sha256,
+             "url": f"{base}/export"},
+            {"name": f"{archive}.sha256", "kind": "checksum", "url": f"{base}/export.sha256"}]
+
+
+def _check_file(build: Build, name: str) -> str:
+    """versions.json (tools the user check recorded) or checks.json (all check results)."""
+    results = (build.checks or {}).get("results") or {}
+    if name == "checks.json":
+        return json.dumps(results, indent=2) + "\n"
+    tools = ((results.get("user") or {}).get("info") or {}).get("tools")
+    if not tools:
+        raise HTTPException(404, "No versions recorded: the user check did not run for this build")
+    return json.dumps(tools, indent=2) + "\n"
+
+
+def _attachment(filename: str) -> dict:
+    return {"Content-Disposition": f'attachment; filename="{filename}"'}
 
 
 def _downloadable(path_value: str | None) -> bool:
@@ -451,6 +473,13 @@ def _free_name(session, name: str) -> None:
     for project in session.scalars(select(Project).where(Project.name == name, Project.deleted_at.isnot(None))):
         project.name = f"{name[:54]}~{project.id[:8]}"
     session.flush()
+
+
+def _load_build(session, build_id: str) -> Build:
+    build = session.get(Build, build_id)
+    if build is None:
+        raise HTTPException(404, "Build not found")
+    return build
 
 
 def _load_project(session, project_id: str) -> Project:
@@ -578,8 +607,7 @@ def start_scan(build_id: str, payload: ScanIn | None = None, state=Depends(get_s
     """Scan, or rescan, the image this build produced."""
     service = state["scan_service"]
     with state["session_factory"]() as session:
-        if session.get(Build, build_id) is None:
-            raise HTTPException(404, "Build not found")
+        _load_build(session, build_id)
     try:
         # A rescan is just a later scan; the history keeps them apart by time.
         scan_id = service.create(build_id, reason="manual", kinds=(payload.kinds if payload else None))
@@ -848,9 +876,7 @@ def list_builds(limit: int = 50, state=Depends(get_state)):
 @router.get("/builds/{build_id}")
 def get_build(build_id: str, state=Depends(get_state)):
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         project = session.get(Project, build.project_id)
         log = build.log
         if not log:
@@ -881,9 +907,7 @@ def build_log(build_id: str, offset: int = 0, limit: int = LOG_CHUNK_BYTES, tail
     """
     limit = max(1, min(limit, LOG_CHUNK_MAX_BYTES))
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         status, stored = build.status, build.log or ""
     finished = status in ("ready", "failed", "cancelled")
 
@@ -980,7 +1004,7 @@ def airgap_firewall_file(host_egress: str | None = None, ports: str = ""):
     except ValueError as exc:
         raise HTTPException(422, str(exc))
     return Response(text, media_type="text/plain",
-                    headers={"Content-Disposition": 'attachment; filename="layersmith-airgap.nft"'})
+                    headers=_attachment("layersmith-airgap.nft"))
 
 
 @router.get("/airgap/networkpolicy")
@@ -988,7 +1012,7 @@ def airgap_networkpolicy(namespace: str = "default"):
     if not re.match(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$", namespace):
         raise HTTPException(422, "namespace must be a Kubernetes name")
     return Response(airgap_k8s.yaml(airgap_policy.current(), namespace, {}), media_type="text/yaml",
-                    headers={"Content-Disposition": f'attachment; filename="airgap-networkpolicy-{namespace}.yaml"'})
+                    headers=_attachment(f"airgap-networkpolicy-{namespace}.yaml"))
 
 
 @router.get("/airgap/files/{name}")
@@ -997,7 +1021,7 @@ def airgap_script(name: str):
     if name not in files:
         raise HTTPException(404, "Unknown file")
     return Response(files[name].read_text(encoding="utf-8"), media_type="text/plain",
-                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                    headers=_attachment(name))
 
 
 @router.post("/airgap/selfcheck")
@@ -1024,9 +1048,7 @@ def _stack_meta_for(build) -> tuple[str | None, list[str]]:
 def record_airgap_report(build_id: str, report: dict, state=Depends(get_state)):
     """Store the Air-Gap Validation report the target host produced (bin/airgap-validate --upload)."""
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         stack_name, required = _stack_meta_for(build)
         try:
             checked = airgap_validation.validate(report, expected_stack=stack_name, required=required)
@@ -1041,9 +1063,7 @@ def record_airgap_report(build_id: str, report: dict, state=Depends(get_state)):
 @router.delete("/builds/{build_id}/airgap-report")
 def delete_airgap_report(build_id: str, state=Depends(get_state)):
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         build.airgap_report = None
         session.commit()
     return {"deleted": True}
@@ -1053,9 +1073,7 @@ def delete_airgap_report(build_id: str, state=Depends(get_state)):
 def record_gpu_report(build_id: str, payload: GpuReportIn, state=Depends(get_state)):
     """Record the GPU check a user ran on the target machine, for this image only."""
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         if not (build.spec or {}).get("training") or build.status != "ready":
             raise HTTPException(409, "GPU results can be recorded for finished training images only")
         try:
@@ -1177,9 +1195,7 @@ def aiml_lint_view(payload: AimlLintIn):
 
 
 def _aiml_build(session, build_id: str) -> tuple[Build, dict]:
-    build = session.get(Build, build_id)
-    if build is None:
-        raise HTTPException(404, "Build not found")
+    build = _load_build(session, build_id)
     try:
         recipe = aiml_recipe(build.spec)
     except aiml_catalog.AimlError as exc:
@@ -1266,7 +1282,7 @@ def aiml_file(build_id: str, name: str, state=Depends(get_state)):
                                                       *storage.previous_image_dirs(session)])
             if name.endswith(".sha256"):
                 return Response(f"{entry['sha256']}  {path.name}\n", media_type="text/plain",
-                                headers={"Content-Disposition": f'attachment; filename="{path.name}.sha256"'})
+                                headers=_attachment(f"{path.name}.sha256"))
             return FileResponse(path, filename=path.name, media_type="application/octet-stream")
         if name not in AIML_FILES:
             raise HTTPException(404, "Unknown file")
@@ -1281,10 +1297,10 @@ def aiml_file(build_id: str, name: str, state=Depends(get_state)):
         elif name == "sbom.cdx.json":
             body = json.dumps(aiml_export.sbom(build, recipe), indent=2) + "\n"
         else:
-            archive = Path(build.export_path).name if build.export_path else _aiml_archive_name(build)
+            archive = _archive_name(build)
             body = aiml_export.readme(build, recipe, archive, build.export_sha256)
         return Response(body, media_type=AIML_FILES[name],
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                        headers=_attachment(name))
 
 
 @router.get("/openshift/catalog")
@@ -1320,9 +1336,7 @@ def openshift_file(build_id: str, name: str, state=Depends(get_state)):
     if name not in OPENSHIFT_FILES:
         raise HTTPException(404, "Unknown file")
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         try:
             recipe = openshift_recipe(build.spec)
         except openshift_catalog.OpenShiftError as exc:
@@ -1330,24 +1344,16 @@ def openshift_file(build_id: str, name: str, state=Depends(get_state)):
         if recipe is None:
             raise HTTPException(404, "Not an OpenShift Admin Toolkit build")
         image = build.image_ref or "IMAGE"
-        results = (build.checks or {}).get("results") or {}
         if name == "README.md":
-            archive = Path(build.export_path).name if build.export_path else _aiml_archive_name(build)
-            body = openshift_docs.markdown(recipe, image, archive)
-        elif name == "versions.json":
-            tools = ((results.get("user") or {}).get("info") or {}).get("tools")
-            if not tools:
-                raise HTTPException(404, "No versions recorded: the user check did not run for this build")
-            body = json.dumps(tools, indent=2) + "\n"
-        elif name == "checks.json":
-            body = json.dumps(results, indent=2) + "\n"
+            body = openshift_docs.markdown(recipe, image, _archive_name(build))
+        elif name in ("versions.json", "checks.json"):
+            body = _check_file(build, name)
         elif name == openshift_host.INSTALLER:
-            archive = Path(build.export_path).name if build.export_path else _aiml_archive_name(build)
-            body = openshift_host.installer(image, archive)
+            body = openshift_host.installer(image, _archive_name(build))
         else:
             body = openshift_docs.distrobox_ini(recipe, image)
         return Response(body, media_type=OPENSHIFT_FILES[name],
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                        headers=_attachment(name))
 
 
 @router.get("/opencode/catalog")
@@ -1384,9 +1390,7 @@ def opencode_file(build_id: str, name: str, state=Depends(get_state)):
     if name not in OPENCODE_FILES:
         raise HTTPException(404, "Unknown file")
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         try:
             recipe = opencode_recipe(build.spec)
         except opencode_catalog.OpencodeError as exc:
@@ -1394,32 +1398,24 @@ def opencode_file(build_id: str, name: str, state=Depends(get_state)):
         if recipe is None:
             raise HTTPException(404, "Not an opencode Shared Terminal build")
         image = build.image_ref or "IMAGE"
-        archive = Path(build.export_path).name if build.export_path else _aiml_archive_name(build)
-        results = (build.checks or {}).get("results") or {}
+        archive = _archive_name(build)
         if name == "README.md":
             body = opencode_docs.markdown(recipe, image, archive)
         elif name == opencode_docs.INSTALLER:
             body = opencode_render.install_script(image, archive)
         elif name == "opencode.json":
             body = (opencode_render.ASSET_DIR / "etc" / "opencode.json").read_text(encoding="utf-8")
-        elif name == "versions.json":
-            tools = ((results.get("user") or {}).get("info") or {}).get("tools")
-            if not tools:
-                raise HTTPException(404, "No versions recorded: the user check did not run for this build")
-            body = json.dumps(tools, indent=2) + "\n"
         else:
-            body = json.dumps(results, indent=2) + "\n"
+            body = _check_file(build, name)
         return Response(body, media_type=OPENCODE_FILES[name],
-                        headers={"Content-Disposition": f'attachment; filename="{name}"'})
+                        headers=_attachment(name))
 
 
 @router.delete("/builds/{build_id}")
 def delete_build(build_id: str, remove_image: bool = True, state=Depends(get_state)):
     """Delete a finished build with its archives, log, scans and local image."""
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         if build.status in ACTIVE_STATES:
             raise HTTPException(409, "This build is still running; wait for it to finish before deleting it")
         image_dirs = [config.settings().image_dir, *storage.previous_image_dirs(session)]
@@ -1448,9 +1444,7 @@ def download(build_id: str, kind: str, state=Depends(get_state)):
     if kind not in ("export", "airgap", "export.sha256"):
         raise HTTPException(404, "Unknown download")
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         settings = config.settings()
         path = _safe_download(build.airgap_path if kind == "airgap" else build.export_path,
                               [settings.image_dir, *storage.previous_image_dirs(session)])
@@ -1459,48 +1453,41 @@ def download(build_id: str, kind: str, state=Depends(get_state)):
             if not build.export_sha256:
                 raise HTTPException(404, "No checksum recorded for this export")
             return Response(f"{build.export_sha256}  {path.name}\n", media_type="text/plain",
-                            headers={"Content-Disposition": f'attachment; filename="{path.name}.sha256"'})
+                            headers=_attachment(f"{path.name}.sha256"))
         return FileResponse(path, filename=path.name, media_type="application/octet-stream")
-
-
-def _split_build(session, build_id: str) -> Build:
-    build = session.get(Build, build_id)
-    if build is None:
-        raise HTTPException(404, "Build not found")
-    return build
 
 
 @router.get("/builds/{build_id}/split")
 def split_status(build_id: str, state=Depends(get_state)):
     """Planned or finished split of the export into parts under 1 GB."""
     with state["session_factory"]() as session:
-        return state["split_service"].status(_split_build(session, build_id))
+        return state["split_service"].status(_load_build(session, build_id))
 
 
 @router.post("/builds/{build_id}/split", status_code=202)
 def start_split(build_id: str, state=Depends(get_state)):
     """Compute part checksums in the background; poll GET for progress."""
     with state["session_factory"]() as session:
-        _split_build(session, build_id)
+        _load_build(session, build_id)
     try:
         state["split_service"].start(build_id)
     except splitting.SplitError as exc:
         raise HTTPException(409, str(exc))
     with state["session_factory"]() as session:
-        return state["split_service"].status(_split_build(session, build_id))
+        return state["split_service"].status(_load_build(session, build_id))
 
 
 @router.get("/builds/{build_id}/split/{filename}")
 def split_download(build_id: str, filename: str, request: Request, state=Depends(get_state)):
     """One file of a split download. Only names listed in the manifest exist."""
     with state["session_factory"]() as session:
-        build = _split_build(session, build_id)
+        build = _load_build(session, build_id)
         settings = config.settings()
         manifest = splitting.current_manifest(build)
         if manifest is None:
             raise HTTPException(404, "This archive has not been split, or has changed since; split it again")
         path = _safe_download(build.export_path, [settings.image_dir, *storage.previous_image_dirs(session)])
-    attachment = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    attachment = _attachment(filename)
     if filename == DOWNLOAD_ALL_SCRIPT:
         text = llm_scripts.download_all(f"split archive {manifest['archive']}", _server_url(request),
                                         _split_files(build_id, manifest), f"bash {splitting.SCRIPT_NAME} --load",
@@ -1536,9 +1523,7 @@ def build_files(build_id: str, state=Depends(get_state)):
     as well as a browser does.
     """
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         files = _build_files(session, build)
     return {"build_id": build_id, "files": files}
 
@@ -1765,7 +1750,7 @@ def llm_model_file(model_id: str, filename: str, request: Request, state=Depends
             raise HTTPException(404, "The model is not ready, or its files changed on disk")
         files = _model_files(model, parts)
         session.expunge(model)
-    attachment = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    attachment = _attachment(filename)
     if filename == f"download-{model.name}.sh":
         text = llm_scripts.download_all(f"model {model.repo_id}", _server_url(request), _public(files),
                                         f"./{llm_models.install_script_name(model.name)}")
@@ -1786,9 +1771,7 @@ def _kit(build_id: str, model_ids: str, state) -> dict:
     """Image parts + model parts + scripts for one GPU benchmark build."""
     service = state["model_service"]
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         if gpu_benchmark_recipe(build.spec) is None:
             raise HTTPException(404, "Kits exist for GPU benchmark builds only")
         image = state["split_service"].status(build)
@@ -1848,7 +1831,7 @@ def gpu_kit(build_id: str, models: str = "", state=Depends(get_state)):
 @router.get("/builds/{build_id}/kit/{filename}")
 def gpu_kit_file(build_id: str, filename: str, request: Request, models: str = "", state=Depends(get_state)):
     kit = _kit(build_id, models, state)
-    attachment = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    attachment = _attachment(filename)
     if filename == "download-all.sh":
         if not kit["ready"]:
             raise HTTPException(409, "Split the image archive first (and wait for the models to be ready)")
@@ -1894,9 +1877,7 @@ def _stack_kit(build_id: str, state) -> dict:
     service = state["model_service"]
     images_service = state["stack_images"]
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         recipe = _stack_recipe_of(build)
         base = f"/api/builds/{build.id}/stack"
         image_ref = build.image_ref or f"localhost/{recipe['name']}-vllm:1.0.0"
@@ -1978,9 +1959,7 @@ def _stack_kit(build_id: str, state) -> dict:
 def _prepare_stack(build_id: str, state) -> None:
     """Split the vLLM image, export the companion images and download the models; all idempotent."""
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         recipe = _stack_recipe_of(build)
         ready_build = build.status == "ready"
         rows = _stack_model_rows(session, recipe)
@@ -2080,7 +2059,7 @@ def stack_kit_prepare(build_id: str, state=Depends(get_state)):
 @router.get("/builds/{build_id}/stack/{filename}")
 def stack_kit_file(build_id: str, filename: str, request: Request, state=Depends(get_state)):
     kit = _stack_kit(build_id, state)
-    attachment = {"Content-Disposition": f'attachment; filename="{filename}"'}
+    attachment = _attachment(filename)
     if filename == "download-all.sh":
         if not kit["ready"]:
             raise HTTPException(409, "The kit is not complete yet: wait for the image parts, the images and the models")
@@ -2103,9 +2082,7 @@ def stack_kit_file(build_id: str, filename: str, request: Request, state=Depends
 def stack_network_policy(build_id: str, state=Depends(get_state)):
     """The stack's AIRGAP-STRICT profile: what it allows, and what must be completed on the server."""
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         recipe = _stack_recipe_of(build)
     policy, notes = airgap_stack.network_policy(recipe, airgap_policy.current())
     return {**airgap_profile.summary(policy, notes), "policy_yaml": airgap_profile.policy_yaml(policy, notes)}
@@ -2114,14 +2091,12 @@ def stack_network_policy(build_id: str, state=Depends(get_state)):
 @router.get("/builds/{build_id}/network-policy/network-security.tar")
 def stack_network_policy_tar(build_id: str, state=Depends(get_state)):
     with state["session_factory"]() as session:
-        build = session.get(Build, build_id)
-        if build is None:
-            raise HTTPException(404, "Build not found")
+        build = _load_build(session, build_id)
         recipe = _stack_recipe_of(build)
     files = airgap_stack.network_security_files(recipe, airgap_policy.current())
     tree = {path: (data.decode("utf-8"), mode) for path, (data, mode) in files.items()}
     return Response(stack_kit.files_tar(tree, "network-security"), media_type="application/x-tar",
-                    headers={"Content-Disposition": 'attachment; filename="network-security.tar"'})
+                    headers=_attachment("network-security.tar"))
 
 
 @router.post("/uploads", status_code=201)

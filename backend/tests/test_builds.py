@@ -7,7 +7,6 @@ import pytest
 
 from layersmith import config
 from layersmith.backends.base import BuildError, ImageInfo
-from layersmith.core import containerfile as cf
 from layersmith.core.spec import validate_spec
 from layersmith.models import (
     Blob, Build, Project, create_all, make_engine, make_session_factory, next_build_number,

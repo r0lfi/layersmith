@@ -1,46 +1,9 @@
 import { useEffect, useState } from "react";
-import { AimlDetail, AimlTestRow, api, Build, formatBytes, SlurmParams } from "../api";
+import { AimlDetail, api, Build, formatBytes, SlurmParams } from "../api";
 import { CompatTable } from "../pages/AiMlWizard";
-import { CodeBlock } from "./Training";
+import { CheckList, CodeBlock } from "./Training";
 import { CopyLink } from "./DownloadLinks";
 import { Banner, Card, Field } from "./ui";
-
-const STATUS_ICON: Record<string, string> = { passed: "✓", failed: "✕", not_run: "–" };
-
-function TestRows({ rows }: { rows: AimlTestRow[] }) {
-  return (
-    <div className="checks">
-      {rows.map((row) => (
-        <details key={row.id} className={`check-row ${row.status}`}>
-          <summary>
-            <span className="check-icon" aria-hidden="true">{STATUS_ICON[row.status]}</span>
-            <span className="check-label">{row.label} <span className="faint">· {row.where}</span></span>
-            <span className="check-summary faint">{row.summary}</span>
-          </summary>
-          <div className="check-body">
-            <p className="faint">{row.what}</p>
-            {row.exit_code !== undefined && row.exit_code !== null && <p>Exit code: <span className="mono">{row.exit_code}</span></p>}
-            {row.steps.length > 0 && (
-              <table className="table">
-                <tbody>
-                  {row.steps.map((step, index) => (
-                    <tr key={index}>
-                      <td data-label="Step">{step.name}</td>
-                      <td data-label="Result" className={step.status === "failed" ? "warn-text" : ""}>
-                        {step.status}{step.seconds !== undefined && step.seconds !== null ? ` (${step.seconds}s)` : ""}
-                      </td>
-                      <td data-label="Detail" className="faint">{step.detail}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </details>
-      ))}
-    </div>
-  );
-}
 
 function download(filename: string, text: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/x-shellscript" }));
@@ -229,7 +192,7 @@ export function AiMlPanel({ build, onChange, reload }: { build: Build; onChange:
       </div>
 
       <div style={{ marginTop: "1rem" }}><Card title="Tests">
-        <TestRows rows={detail.tests} />
+        <CheckList rows={detail.tests.map((row) => ({ ...row, note: row.where, text: row.what }))} />
         <h4>GPU test on a worker</h4>
         <p className="faint">
           The build server needs no GPU. On a GPU worker, with <span className="mono">layersmith-aiml-check</span> from the

@@ -24,7 +24,7 @@ from layersmith_client import config as client_config
 from layersmith_client.api import (
     EXIT_AUTH, EXIT_ERROR, EXIT_FILE, EXIT_INTERRUPTED, EXIT_JOB_FAILED, EXIT_NOT_FOUND, EXIT_OK, EXIT_REJECTED,
     EXIT_UNKNOWN_OUTCOME, EXIT_UNREACHABLE, EXIT_UNSUPPORTED, EXIT_USAGE, ApiClient, ClientError, FileProblem,
-    JobFailed, Rejected,
+    Rejected,
 )
 from layersmith_client.text import (
     SEVERITIES, build_status, check_status, clean, format_bytes, format_duration, format_when,

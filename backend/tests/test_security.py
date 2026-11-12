@@ -6,9 +6,7 @@ the assertion is that it is refused or neutralised - not merely that the
 happy path still works.
 """
 
-import io
 import json
-import os
 import tarfile
 from pathlib import Path
 
@@ -16,7 +14,6 @@ import pytest
 
 from layersmith.core import containerfile as cf
 from layersmith.core.spec import InvalidSpec, parse_reference, validate_spec
-from layersmith.services.builds import BuildService
 from tests.test_api import client, run_pending_build  # noqa: F401  (fixtures)
 from tests.test_builds import env, make_build  # noqa: F401
 

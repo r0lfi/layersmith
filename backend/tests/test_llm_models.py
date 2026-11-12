@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 
 from layersmith.llm import catalog
-from layersmith.models import Build, LlmModel
+from layersmith.models import Build
 from layersmith.services import llm_models, splitting, vtar
 from tests.test_api import client, run_pending_build  # noqa: F401 - fixture
 

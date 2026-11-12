@@ -25,10 +25,6 @@ def _text(value, limit=MAX_TEXT) -> str:
     return str(value if value is not None else "")[:limit]
 
 
-def _required(stack_meta: dict | None) -> list[str]:
-    return list((stack_meta or {}).get("required") or [])
-
-
 def validate(report: dict, *, expected_stack: str | None = None, required=None) -> dict:
     if not isinstance(report, dict) or report.get("schema") != SCHEMA:
         raise InvalidReport(f"not an Air-Gap Validation report (schema must be {SCHEMA})")

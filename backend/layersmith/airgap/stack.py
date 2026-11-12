@@ -184,7 +184,7 @@ def validate_meta(recipe: dict, image: str, policy: Policy, build_id: str | None
     containers += [f"{name}-{m['service']}" for m in recipe["models"] if m["autostart"]]
     optional = [f"{name}-{m['service']}" for m in recipe["models"] if not m["autostart"]]
     required = ["host.firewall", "host.admin", "internal.dns_host", "internal.webui_host", "internal.webui_client",
-                "internal.webui_backend", "internal.router_health", f"external.webui_resources.webui",
+                "internal.webui_backend", "internal.router_health", "external.webui_resources.webui",
                 "observe.blocked_attempts", "observe.leaks", "observe.telemetry", "observe.update-check",
                 "observe.model-repository", "observe.external-api"]
     required += [f"internal.model.{m['alias']}" for m in recipe["models"] if m["autostart"]]

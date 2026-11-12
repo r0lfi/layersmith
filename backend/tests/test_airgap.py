@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from layersmith.airgap import buildprep, components, firewall, guard, images, k8s, stack, validation
+from layersmith.airgap import buildprep, components, firewall, guard, images, k8s, validation
 from layersmith.airgap import policy as ap
 from layersmith.airgap.assets_path import PROBE, VALIDATE, probe_module
 from layersmith.backends.base import BuildError, ImageInfo
@@ -405,6 +405,13 @@ def test_layersmith_refuses_its_own_external_downloads():
     with pytest.raises(guard.ExternalAccessRefused, match="huggingface.co"):
         guard.check_outbound("https://huggingface.co/api/models/x", "the model download")
     guard.check_outbound("https://hf.example.internal/api/models/x", "the model download")
+
+
+def test_outbound_requests_are_http_only_even_without_strict_mode():
+    for url in ("file:///etc/passwd", "ftp://mirror.example/x"):
+        with pytest.raises(guard.ExternalAccessRefused, match="http"):
+            guard.check_outbound(url, "the model download")
+    guard.check_outbound("https://huggingface.co/api/models/x", "the model download")
 
 
 # -------------------------------------------------------------- components

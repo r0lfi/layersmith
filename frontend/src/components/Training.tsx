@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, CheckRow, ExportContents, GuideSection, GuideStep, TrainingDetail, TrainingTool } from "../api";
+import { api, ExportContents, GuideSection, GuideStep, TrainingDetail, TrainingTool } from "../api";
 import { Banner, Card } from "./ui";
 
 /** Code with a copy button. Clipboard access needs HTTPS or localhost; the text stays selectable regardless. */
@@ -87,18 +87,32 @@ export function ToolCard({
 
 const STATUS_ICON: Record<string, string> = { passed: "✓", failed: "✕", not_run: "–" };
 
-export function CheckList({ rows }: { rows: CheckRow[] }) {
+/** One expandable check or test row; every build type shows its checks this way. */
+export interface CheckListRow {
+  id: string;
+  status: string;
+  label: string;
+  summary: string;
+  /** Shown faint after the label, after a "·". */
+  note?: string;
+  text: string;
+  exit_code?: number | null;
+  steps?: { name: string; status: string; detail?: string; seconds?: number | null }[];
+}
+
+export function CheckList({ rows }: { rows: CheckListRow[] }) {
   return (
     <div className="checks">
       {rows.map((row) => (
         <details key={row.id} className={`check-row ${row.status}`}>
           <summary>
             <span className="check-icon" aria-hidden="true">{STATUS_ICON[row.status]}</span>
-            <span className="check-label">{row.label}</span>
+            <span className="check-label">{row.label}{row.note && <> <span className="faint">· {row.note}</span></>}</span>
             <span className="check-summary faint">{row.summary}</span>
           </summary>
           <div className="check-body">
-            <p className="faint">{row.meaning} Applies to {row.applies_to}.</p>
+            <p className="faint">{row.text}</p>
+            {row.exit_code !== undefined && row.exit_code !== null && <p>Exit code: <span className="mono">{row.exit_code}</span></p>}
             {row.steps && row.steps.length > 0 && (
               <table className="table">
                 <tbody>
@@ -261,7 +275,7 @@ export function TrainingPanel({ buildId, detail, ready, onChange }: {
           </table>
           <div>
             <h3>Checks</h3>
-            <CheckList rows={detail.checks} />
+            <CheckList rows={detail.checks.map((row) => ({ ...row, text: `${row.meaning} Applies to ${row.applies_to}.` }))} />
           </div>
         </div>
 

@@ -320,8 +320,8 @@ class DownloadScreen(ModalScreen[Optional[dict]]):
     def compose(self) -> ComposeResult:
         with Vertical(classes="dialog wide"):
             yield Label(self.title_text, classes="dialog-title")
-            yield Static(f"Saved on THIS machine. A file or a directory; an existing file is not replaced "
-                         f"unless you confirm it.", classes="hint")
+            yield Static("Saved on THIS machine. A file or a directory; an existing file is not replaced "
+                         "unless you confirm it.", classes="hint")
             yield Input(value=self.default_path, id="path")
             yield ProgressBar(id="progress", show_eta=False)
             yield Static("", id="status")

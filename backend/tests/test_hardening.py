@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from layersmith import config
 from layersmith.api import create_app
-from layersmith.models import Build, Project, make_engine, next_build_number, utcnow
+from layersmith.models import Build, Project, make_engine, utcnow
 from layersmith.services.builds import MAX_LOG_BYTES
 from tests.test_api import client, run_pending_build  # noqa: F401  (fixtures)
 from tests.test_builds import env, make_build  # noqa: F401

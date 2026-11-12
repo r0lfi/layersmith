@@ -17,7 +17,7 @@ import json
 import shutil
 from pathlib import Path
 
-from layersmith.training import catalog, recipes
+from layersmith.training import recipes
 
 OPT = "/opt/layersmith"
 VENV = "/opt/venv"
@@ -199,16 +199,3 @@ def write_context(context: Path, recipe: dict, readme: str) -> list[str]:
     (opt / "recipe.json").write_text(json.dumps(recipe_file(recipe), indent=2) + "\n")
     (opt / "README.md").write_text(readme)
     return sorted(str(p.relative_to(context)) for p in root.rglob("*") if p.is_file())
-
-
-def asset_listing(recipe: dict) -> list[str]:
-    """Files under /opt/layersmith that come from the assets, for documentation and tests."""
-    names = set()
-    for group in ASSET_GROUPS[recipe["examples"]]:
-        base = recipes.ASSET_DIR / group
-        names |= {str(p.relative_to(base)) for p in base.rglob("*") if p.is_file() and "__pycache__" not in p.parts}
-    return sorted(names)
-
-
-def describe_addons() -> list[dict]:
-    return [{"id": key, **value} for key, value in catalog.ADDONS.items()]

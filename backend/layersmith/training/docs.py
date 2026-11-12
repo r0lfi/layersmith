@@ -262,7 +262,7 @@ def offline_section(recipe: dict, image: str) -> dict:
             {"title": "Copy models and data to the offline host",
              "code": "rsync -a models/MODEL offline-host:llm/models/\nrsync -a my-data/ offline-host:llm/datasets/"},
             {"title": "Check the model directory is complete (config, tokenizer, all shards)",
-             "code": f"layersmith-check model /models/MODEL"},
+             "code": "layersmith-check model /models/MODEL"},
             {"title": "Run without network",
              "text": "HF_HUB_OFFLINE=1 makes the Hugging Face libraries use local files only; the examples' "
                      "--offline flag also passes local_files_only=True.",

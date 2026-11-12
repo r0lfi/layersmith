@@ -14,7 +14,6 @@ produced next to it on request.
 
 from __future__ import annotations
 
-import json
 import uuid
 from datetime import timezone
 from urllib.parse import quote

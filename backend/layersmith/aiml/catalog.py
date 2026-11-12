@@ -359,10 +359,6 @@ def parse_requirement(value: str) -> dict:
     return {"name": normalise(name), "requirement": text, "pinned": any(s.startswith("==") for s in specs)}
 
 
-def versions_of(template_id: str) -> dict:
-    return TEMPLATES[template_id]["versions"]
-
-
 def driver_tuple(value: str) -> tuple[int, ...]:
     if not re.match(r"^\d{3}(?:\.\d{1,3}){0,2}$", str(value or "")):
         raise AimlError(f"Invalid NVIDIA driver version {value!r}: expected for example 615.71.09")

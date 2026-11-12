@@ -24,7 +24,7 @@ from layersmith.backends.base import BuildError
 from layersmith.airgap import buildprep as airgap_buildprep
 from layersmith.airgap import policy as airgap_policy
 from layersmith.core import containerfile as cf
-from layersmith.core.spec import export_filename, image_ref
+from layersmith.core.spec import export_filename
 from sqlalchemy import select
 
 from layersmith.models import ACTIVE_STATES, Build, Project, utcnow
@@ -72,11 +72,8 @@ def readable_artifact(path: Path) -> Path:
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with open(path, "rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def training_recipe(spec: dict | None) -> dict | None:
