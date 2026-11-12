@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { api, OpenShiftCatalog, OpenShiftRequest, OpenShiftResolve } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock } from "../components/Training";
+import { BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const SAME_AS_CLIENT = "";
 
@@ -11,10 +12,8 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
   const [catalog, setCatalog] = useState<OpenShiftCatalog | null>(null);
   const [request, setRequest] = useState<OpenShiftRequest | null>(null);
   const [resolved, setResolved] = useState<OpenShiftResolve | null>(null);
-  const [name, setName] = useState("openshift-admin");
-  const [repository, setRepository] = useState("localhost/openshift-admin");
-  const [tag, setTag] = useState("1.0.0");
-  const [description, setDescription] = useState("");
+  const names = useImageNames({ name: "openshift-admin", repository: "localhost/openshift-admin" });
+  const { name, repository, tag, description, imageRef, archive, validImage } = names;
   const [containerfile, setContainerfile] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,12 +44,7 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
   const recipe = resolved?.ok ? resolved.recipe : undefined;
   const release = catalog.ocp_releases[request.ocp_version];
   const update = (patch: Partial<OpenShiftRequest>) => setRequest({ ...request, ...patch });
-  const imageRef = `${repository || name}:${tag}`;
   const alias = `${repository || name}:${release ? request.ocp_version.split(".").slice(0, 2).join(".") : ""}`;
-  const archive = `${(repository || name).replace(/^localhost\//, "").replace(/\//g, "-")}-${tag}.tar`;
-  const validImage = /^[a-z0-9][a-z0-9-]*$/.test(name)
-    && /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*){0,3}$/.test(repository)
-    && /^\d+\.\d+\.\d+$/.test(tag);
   const spec = { openshift: request };
   const groups = Array.from(new Set([
     ...Object.values(catalog.tools).map((tool) => tool.group),
@@ -97,42 +91,17 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
 
   return (
     <div style={{ marginTop: "1rem" }}>
-      <div className="row" style={{ marginBottom: "1rem" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{catalog.profile.name}</h2>
-          <p className="dim" style={{ marginBottom: 0 }}>{catalog.profile.description}</p>
-          <p className="faint" style={{ marginTop: "0.2rem" }}>{catalog.profile.category} · profile v{catalog.profile.version}</p>
-        </div>
-        <span className="spacer" />
-        <button onClick={onLeave}>Back to general images</button>
-      </div>
+      <WizardHeader onLeave={onLeave}>
+        <h2 style={{ margin: 0 }}>{catalog.profile.name}</h2>
+        <p className="dim" style={{ marginBottom: 0 }}>{catalog.profile.description}</p>
+        <p className="faint" style={{ marginTop: "0.2rem" }}>{catalog.profile.category} · profile v{catalog.profile.version}</p>
+      </WizardHeader>
       {error && <Banner>{error}</Banner>}
 
       <div className="grid two">
         <Card title="1. Base image and OpenShift client">
-          <Field label="Base image" hint="Enterprise Linux 9 or 10: Red Hat's el9 client builds need glibc 2.34 or newer.">
-            <select value={request.base} onChange={(event) => update({ base: event.target.value })}>
-              {Object.keys(catalog.bases).map((key) => (
-                <option key={key} value={key}>{key}{key === catalog.default_base ? " (default)" : ""}</option>
-              ))}
-              <option value="custom">Custom EL-compatible base (e.g. an internal mirror)</option>
-            </select>
-          </Field>
-          {request.base === "custom" ? (
-            <div className="grid two">
-              <Field label="Base reference" hint="With a tag or digest.">
-                <input value={request.base_reference ?? ""} placeholder="registry.example.com/almalinux:10"
-                  onChange={(event) => update({ base_reference: event.target.value })} />
-              </Field>
-              <Field label="Enterprise Linux major">
-                <select value={request.base_el ?? ""} onChange={(event) => update({ base_el: event.target.value })}>
-                  <option value="">choose</option><option value="10">10</option><option value="9">9</option>
-                </select>
-              </Field>
-            </div>
-          ) : (
-            <p className="faint mono" style={{ marginTop: 0 }}>{catalog.bases[request.base]?.source} · linux/amd64</p>
-          )}
+          <ElBaseFields bases={catalog.bases} defaultBase={catalog.default_base} request={request} update={update}
+            hint="Enterprise Linux 9 or 10: Red Hat's el9 client builds need glibc 2.34 or newer." />
           <Field label="OpenShift client (oc, kubectl)" hint={`From mirror.openshift.com, pinned by sha256 on ${catalog.verified}. Never "latest".`}>
             <select value={request.ocp_version} onChange={(event) => update({ ocp_version: event.target.value })}>
               {Object.entries(catalog.ocp_releases).map(([version, entry]) => (
@@ -232,20 +201,13 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
 
       <div className="grid two" style={{ marginTop: "1rem" }}>
         <Card title="4. Name and tag">
-          <div className="grid two">
-            <Field label="Image name (project)"><input value={name} onChange={(event) => setName(event.target.value)} /></Field>
-            <Field label="Tag (version)"><input value={tag} onChange={(event) => setTag(event.target.value)} /></Field>
-          </div>
-          <Field label="Repository" hint="localhost/… keeps the name Podman shows after podman load.">
-            <input value={repository} onChange={(event) => setRepository(event.target.value)} />
-          </Field>
-          <Field label="Description"><input value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+          <NameFields names={names} />
           <dl className="kv">
             <dt>Image</dt><dd className="mono">{imageRef}</dd>
             <dt>Distrobox name</dt><dd className="mono">{alias}</dd>
             <dt>Archive</dt><dd className="mono">{archive}</dd>
           </dl>
-          {!validImage && <p className="warning">Use a lowercase name, a valid repository path and a version tag such as 1.0.0.</p>}
+          {!validImage && <p className="warning">{INVALID_IMAGE}</p>}
         </Card>
 
         <Card title="5. Validate">
@@ -271,14 +233,8 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
           <span className="mono"> {archive}</span> with its SHA-256. The build page shows the log, the installed
           versions, the Distrobox commands and the Assemble manifest.
         </p>
-        {containerfile ? <pre className="code">{containerfile}</pre> : <p className="dim">Preview the generated Containerfile before building.</p>}
-        <div className="row" style={{ marginTop: "1rem" }}>
-          <button onClick={preview} disabled={!resolved?.ok}>Preview Containerfile</button>
-          <span className="spacer" />
-          <button className="primary" onClick={build} disabled={busy || !resolved?.ok || !validImage}>
-            {busy ? "Creating build…" : `Build ${imageRef}`}
-          </button>
-        </div>
+        <BuildActions containerfile={containerfile} ready={!!resolved?.ok} canBuild={validImage} busy={busy}
+          label={`Build ${imageRef}`} onPreview={preview} onBuild={build} />
       </Card></div>
     </div>
   );

@@ -5,6 +5,7 @@ import {
   ModelCatalog,
 } from "../api";
 import { Banner, Card, Field } from "../components/ui";
+import { BuildActions, INVALID_IMAGE, NameFields, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const TEMPLATE = "NVIDIA GPU & LLM Benchmark";
 
@@ -33,12 +34,11 @@ export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void })
   const [request, setRequest] = useState<GpuBenchmarkRequest>({
     cuda_version: "13.0.2", python_version: "3.12", tools: ["llm", "compute", "memory", "nccl"],
   });
-  const [name, setName] = useState("gpu-benchmark");
-  const [repository, setRepository] = useState("localhost/gpu-benchmark");
-  const [tag, setTag] = useState("1.0.0");
-  const [description, setDescription] = useState(
-    "Benchmark NVIDIA GPUs and AI models: token speed, inference latency, GPU compute, memory bandwidth and multi-GPU performance.",
-  );
+  const names = useImageNames({
+    name: "gpu-benchmark", repository: "localhost/gpu-benchmark",
+    description: "Benchmark NVIDIA GPUs and AI models: token speed, inference latency, GPU compute, memory bandwidth and multi-GPU performance.",
+  });
+  const { name, repository, tag, description, imageRef, archive, validImage } = names;
   const [resolved, setResolved] = useState<GpuBenchmarkResolve | null>(null);
   const [containerfile, setContainerfile] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -67,11 +67,6 @@ export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void })
   const chosenModels = withLlm ? models : [];
   const spec = useMemo(() => ({ gpu_benchmark: { ...request, models: chosenModels } }),
     [request, chosenModels.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
-  const imageRef = `${repository || name}:${tag}`;
-  const archive = `${(repository || name).replace(/^localhost\//, "").replace(/\//g, "-")}-${tag}.tar`;
-  const validImage = /^[a-z0-9][a-z0-9-]*$/.test(name)
-    && /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*){0,3}$/.test(repository)
-    && /^\d+\.\d+\.\d+$/.test(tag);
 
   function toggle(tool: string, checked: boolean) {
     setRequest((current) => ({
@@ -118,27 +113,16 @@ export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void })
 
   return (
     <div style={{ marginTop: "1rem" }}>
-      <div className="row" style={{ marginBottom: "1rem" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{catalog.category.name}</h2>
-          <p className="dim">{catalog.category.intro}</p>
-        </div>
-        <span className="spacer" />
-        <button onClick={onLeave}>Back to general images</button>
-      </div>
+      <WizardHeader onLeave={onLeave}>
+        <h2 style={{ margin: 0 }}>{catalog.category.name}</h2>
+        <p className="dim">{catalog.category.intro}</p>
+      </WizardHeader>
       {error && <Banner>{error}</Banner>}
       {resolved && !resolved.ok && <Banner kind="warn">{resolved.error}</Banner>}
 
       <div className="grid two">
         <Card title="Image">
-          <div className="grid two">
-            <Field label="Image name (project)"><input value={name} onChange={(event) => setName(event.target.value)} /></Field>
-            <Field label="Image tag (version)"><input value={tag} onChange={(event) => setTag(event.target.value)} /></Field>
-          </div>
-          <Field label="Repository" hint="localhost/… keeps the name Podman shows after podman load.">
-            <input value={repository} onChange={(event) => setRepository(event.target.value)} />
-          </Field>
-          <Field label="Description"><input value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+          <NameFields names={names} tagLabel="Image tag (version)" />
           <dl className="kv" style={{ marginTop: "0.6rem" }}>
             <dt>Image</dt><dd className="mono">{imageRef}</dd>
             <dt>Archive</dt><dd className="mono">{archive}</dd>
@@ -315,15 +299,9 @@ export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void })
           in parts under 1 GB. On the GPU server: <span className="mono">bash setup.sh</span>, or{" "}
           <span className="mono">podman load -i {archive}</span> and <span className="mono">podman run -it …</span>.
         </p>
-        {containerfile ? <pre className="code">{containerfile}</pre> : <p className="dim">Preview the generated Containerfile before building.</p>}
-        <div className="row" style={{ marginTop: "1rem" }}>
-          <button onClick={preview} disabled={!resolved?.ok}>Preview Containerfile</button>
-          <span className="spacer" />
-          <button className="primary" onClick={build} disabled={busy || !resolved?.ok || !validImage}>
-            {busy ? "Creating build…" : `Build ${imageRef}`}
-          </button>
-        </div>
-        {!validImage && <p className="warning">Use a lowercase name, a valid repository path and a version tag such as 1.0.0.</p>}
+        <BuildActions containerfile={containerfile} ready={!!resolved?.ok} canBuild={validImage} busy={busy}
+          label={`Build ${imageRef}`} onPreview={preview} onBuild={build} />
+        {!validImage && <p className="warning">{INVALID_IMAGE}</p>}
       </Card></div>
     </div>
   );

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AimlCatalog, AimlRequest, AimlResolve, api, CompatRow } from "../api";
 import { Banner, Card, Field } from "../components/ui";
+import { BuildActions, INVALID_IMAGE, NameFields, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const STATUS_ICON: Record<string, string> = { pass: "✓", warn: "!", fail: "✕", unknown: "?" };
 const EVIDENCE: Record<string, string> = {
@@ -40,10 +41,8 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
   const [driver, setDriver] = useState("615.71.09");
   const [gpus, setGpus] = useState<string[]>(["h200-nvl", "rtx-pro-6000-bse"]);
   const [resolved, setResolved] = useState<AimlResolve | null>(null);
-  const [name, setName] = useState("");
-  const [repository, setRepository] = useState("");
-  const [tag, setTag] = useState("1.0.0");
-  const [description, setDescription] = useState("");
+  const names = useImageNames();
+  const { name, setName, repository, setRepository, tag, description, imageRef, archive, validImage } = names;
   const [touchedNames, setTouchedNames] = useState(false);
   const [containerfile, setContainerfile] = useState("");
   const [upstream, setUpstream] = useState<Awaited<ReturnType<typeof api.aimlUpstream>> | null>(null);
@@ -81,11 +80,6 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
   const recipe = resolved?.ok ? resolved.recipe : undefined;
   const custom = template.framework === "custom";
   const spec = { aiml: fullRequest };
-  const imageRef = `${repository || name}:${tag}`;
-  const archive = `${(repository || name).replace(/^localhost\//, "").replace(/\//g, "-")}-${tag}.tar`;
-  const validImage = /^[a-z0-9][a-z0-9-]*$/.test(name)
-    && /^[a-z0-9]+(?:[._-][a-z0-9]+)*(?:\/[a-z0-9]+(?:[._-][a-z0-9]+)*){0,3}$/.test(repository)
-    && /^\d+\.\d+\.\d+$/.test(tag);
   const tools = catalog.tools.filter((tool) => !tool.frameworks || tool.frameworks.includes(template.framework));
   const groups = Array.from(new Set(tools.map((tool) => tool.group)));
   const included = recipe?.included ?? version?.included ?? {};
@@ -152,14 +146,10 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
 
   return (
     <div style={{ marginTop: "1rem" }}>
-      <div className="row" style={{ marginBottom: "1rem" }}>
-        <div>
-          <h2 style={{ margin: 0 }}>{catalog.category.name}</h2>
-          <p className="dim">{catalog.category.intro}</p>
-        </div>
-        <span className="spacer" />
-        <button onClick={onLeave}>Back to general images</button>
-      </div>
+      <WizardHeader onLeave={onLeave}>
+        <h2 style={{ margin: 0 }}>{catalog.category.name}</h2>
+        <p className="dim">{catalog.category.intro}</p>
+      </WizardHeader>
       {error && <Banner>{error}</Banner>}
       <Banner kind="info">
         Several models behind one chat with automatic model selection?{" "}
@@ -311,19 +301,12 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
 
       <div className="grid two" style={{ marginTop: "1rem" }}>
         <Card title="4. Name and tag">
-          <div className="grid two">
-            <Field label="Image name (project)"><input value={name} onChange={(event) => { setTouchedNames(true); setName(event.target.value); }} /></Field>
-            <Field label="Tag (version)"><input value={tag} onChange={(event) => setTag(event.target.value)} /></Field>
-          </div>
-          <Field label="Repository" hint="localhost/… keeps the name Podman shows after podman load.">
-            <input value={repository} onChange={(event) => { setTouchedNames(true); setRepository(event.target.value); }} />
-          </Field>
-          <Field label="Description"><input value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+          <NameFields names={names} onEdit={() => setTouchedNames(true)} />
           <dl className="kv">
             <dt>Image</dt><dd className="mono">{imageRef}</dd>
             <dt>Archive</dt><dd className="mono">{archive}</dd>
           </dl>
-          {!validImage && <p className="warning">Use a lowercase name, a valid repository path and a version tag such as 1.0.0.</p>}
+          {!validImage && <p className="warning">{INVALID_IMAGE}</p>}
         </Card>
 
         <Card title="5. Validate">
@@ -371,14 +354,8 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
           batch scripts.
         </p>
         {failing.length > 0 && <Banner kind="warn">Compatibility check failed for: {failing.map((row) => row.label).join(", ")}. You can still build.</Banner>}
-        {containerfile ? <pre className="code">{containerfile}</pre> : <p className="dim">Preview the generated Containerfile before building.</p>}
-        <div className="row" style={{ marginTop: "1rem" }}>
-          <button onClick={preview} disabled={!resolved?.ok}>Preview Containerfile</button>
-          <span className="spacer" />
-          <button className="primary" onClick={build} disabled={busy || !resolved?.ok || !validImage}>
-            {busy ? "Creating build…" : request.mode === "import" ? `Import as ${imageRef}` : `Build ${imageRef}`}
-          </button>
-        </div>
+        <BuildActions containerfile={containerfile} ready={!!resolved?.ok} canBuild={validImage} busy={busy}
+          label={request.mode === "import" ? `Import as ${imageRef}` : `Build ${imageRef}`} onPreview={preview} onBuild={build} />
       </Card></div>
     </div>
   );
