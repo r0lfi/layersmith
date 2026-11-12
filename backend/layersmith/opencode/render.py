@@ -76,18 +76,6 @@ def install_lines(recipe: dict) -> list[str]:
     ]
 
 
-def downloads_tsv(recipe: dict) -> str:
-    lines = ["# url\tsha256\tmember=destination... (member - = the download itself)"]
-    for item in recipe["downloads"]:
-        targets = " ".join(f"{member or '-'}={dest}" for member, dest in item["files"].items())
-        lines.append(f"{item['url']}\t{item['sha256']}\t{targets}")
-    return "\n".join(lines) + "\n"
-
-
-def checks_tsv(recipe: dict) -> str:
-    return "".join("\t".join([c["tool"], c["binary"], c["expect"], *c["argv"]]) + "\n" for c in recipe["checks"])
-
-
 def install_script(image_ref: str, archive: str) -> str:
     """install-host.sh with this build's image and archive as its defaults."""
     text = (ASSET_DIR / "host" / "install-host.sh").read_text(encoding="utf-8")
@@ -100,8 +88,8 @@ def write_context(context: Path, recipe: dict, readme: str, image_ref: str, arch
         shutil.rmtree(root)
     shutil.copytree(ASSET_DIR, root)
     shutil.copy(INSTALLER, root / "build" / "install-tools.sh")
-    (root / "downloads.tsv").write_text(downloads_tsv(recipe), encoding="utf-8")
-    (root / "checks.tsv").write_text(checks_tsv(recipe), encoding="utf-8")
+    (root / "downloads.tsv").write_text(openshift_render.downloads_tsv(recipe), encoding="utf-8")
+    (root / "checks.tsv").write_text(openshift_render.checks_tsv(recipe), encoding="utf-8")
     (root / "README.md").write_text(readme, encoding="utf-8")
     host = root / "host"
     (host / "README.md").write_text(readme, encoding="utf-8")

@@ -23,25 +23,26 @@ def _minor(version: str) -> str:
     return ".".join(version.split(".")[:2])
 
 
-def _base(request: dict) -> dict:
+def el_base(request: dict, error: type[Exception] = OpenShiftError) -> dict:
+    """The Enterprise Linux base of a toolkit request; opencode uses the same bases."""
     key = str(request.get("base") or catalog.DEFAULT_BASE)
     if key == "custom":
         reference = str(request.get("base_reference") or "").strip()
         if not reference:
-            raise OpenShiftError("Name the custom base image, for example a mirror of almalinux:10 in your registry")
+            raise error("Name the custom base image, for example a mirror of almalinux:10 in your registry")
         try:
             parsed = parse_reference(reference)
         except InvalidSpec as exc:
-            raise OpenShiftError(str(exc)) from exc
+            raise error(str(exc)) from exc
         if not parsed["tag"] and not parsed["digest"]:
-            raise OpenShiftError("Give the custom base a tag or a digest; an implicit 'latest' moves under you")
+            raise error("Give the custom base a tag or a digest; an implicit 'latest' moves under you")
         el = str(request.get("base_el") or "")
         if el not in catalog.EL_PACKAGES:
-            raise OpenShiftError("Say which Enterprise Linux major the custom base is: 9 or 10")
+            raise error("Say which Enterprise Linux major the custom base is: 9 or 10")
         return {"key": "custom", "display": parsed["source"], "reference": parsed["source"], "el": el,
                 "distribution": None, "version": None, "verified": False}
     if key not in catalog.BASES:
-        raise OpenShiftError(f"Unknown base: {key}. Choose one of {', '.join(catalog.BASES)} or a custom base.")
+        raise error(f"Unknown base: {key}. Choose one of {', '.join(catalog.BASES)} or a custom base.")
     entry = catalog.BASES[key]
     return {"key": key, "display": key, "reference": entry["source"], "el": entry["el"],
             "distribution": entry["distribution"], "version": entry["version"], "verified": True}
@@ -79,7 +80,7 @@ def resolve(request: dict | None) -> dict:
     if unknown:
         raise OpenShiftError("Unknown OpenShift toolkit setting: " + ", ".join(unknown))
 
-    base = _base(request)
+    base = el_base(request)
     ocp_version = str(request.get("ocp_version") or catalog.DEFAULT_OCP)
     if ocp_version not in catalog.OCP_RELEASES:
         raise OpenShiftError(f"OpenShift client {ocp_version} is not pinned in this LayerSmith. Choose one of "

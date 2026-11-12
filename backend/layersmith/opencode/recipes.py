@@ -5,35 +5,11 @@ A project stores only the request ({"base", "opencode_version", "cpu",
 builds it, like the other templates.
 """
 
-from layersmith.core.spec import InvalidSpec, parse_reference
 from layersmith.opencode import catalog
 from layersmith.opencode.catalog import OpencodeError
+from layersmith.openshift import recipes as openshift_recipes
 
 REQUEST_KEYS = {"base", "base_reference", "base_el", "opencode_version", "cpu", "optional"}
-
-
-def _base(request: dict) -> dict:
-    key = str(request.get("base") or catalog.DEFAULT_BASE)
-    if key == "custom":
-        reference = str(request.get("base_reference") or "").strip()
-        if not reference:
-            raise OpencodeError("Name the custom base image, for example a mirror of almalinux:10 in your registry")
-        try:
-            parsed = parse_reference(reference)
-        except InvalidSpec as exc:
-            raise OpencodeError(str(exc)) from exc
-        if not parsed["tag"] and not parsed["digest"]:
-            raise OpencodeError("Give the custom base a tag or a digest; an implicit 'latest' moves under you")
-        el = str(request.get("base_el") or "")
-        if el not in catalog.EL_MAJORS:
-            raise OpencodeError("Say which Enterprise Linux major the custom base is: 9 or 10")
-        return {"key": "custom", "display": parsed["source"], "reference": parsed["source"], "el": el,
-                "distribution": None, "version": None, "verified": False}
-    if key not in catalog.BASES:
-        raise OpencodeError(f"Unknown base: {key}. Choose one of {', '.join(catalog.BASES)} or a custom base.")
-    entry = catalog.BASES[key]
-    return {"key": key, "display": key, "reference": entry["source"], "el": entry["el"],
-            "distribution": entry["distribution"], "version": entry["version"], "verified": True}
 
 
 def resolve(request: dict | None) -> dict:
@@ -45,7 +21,7 @@ def resolve(request: dict | None) -> dict:
     if unknown:
         raise OpencodeError("Unknown opencode setting: " + ", ".join(unknown))
 
-    base = _base(request)
+    base = openshift_recipes.el_base(request, OpencodeError)
     version = str(request.get("opencode_version") or catalog.DEFAULT_OPENCODE)
     if version not in catalog.OPENCODE_VERSIONS:
         raise OpencodeError(f"opencode {version} is not pinned in this LayerSmith. Choose one of "

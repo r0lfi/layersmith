@@ -10,7 +10,7 @@ Both run with networking disabled and every capability dropped; neither
 fails the build - a failed check is a result the build page shows.
 """
 
-from layersmith.training.checks import RESULT_PREFIX, parse_output  # one result-line format for all checks
+from layersmith.training.checks import RESULT_PREFIX, parse_output, toolkit_summary  # one result format for all checks
 
 TESTS = {
     "image": {"label": "Image contents", "runs_as": "root",
@@ -26,21 +26,4 @@ __all__ = ["RESULT_PREFIX", "parse_output", "summarise", "TESTS"]
 
 def summarise(build_status: str, recorded: dict | None) -> dict:
     """Rows for the build page and the tool table read by the user check."""
-    results = (recorded or {}).get("results") or {}
-    rows = []
-    for test_id, test in TESTS.items():
-        result = results.get(test_id)
-        if result:
-            status = result.get("status") if result.get("status") in ("passed", "failed") else "failed"
-        else:
-            status = "not_run"
-        steps = (result or {}).get("steps") or []
-        if not result:
-            summary = "Running…" if build_status == "testing" else "Not run for this build."
-        else:
-            failed = [s for s in steps if s.get("status") == "failed"]
-            summary = ("; ".join(f"{s['name']}: {str(s.get('detail', ''))[:200]}" for s in failed[:3]) if failed
-                       else f"{len(steps)} steps passed")
-        rows.append({"id": test_id, **test, "status": status, "summary": summary, "steps": steps})
-    tools = ((results.get("user") or {}).get("info") or {}).get("tools") or []
-    return {"rows": rows, "tools": [t for t in tools if isinstance(t, dict)]}
+    return toolkit_summary(TESTS, build_status, recorded)

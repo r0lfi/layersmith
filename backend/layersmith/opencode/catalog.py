@@ -44,7 +44,6 @@ ARCHITECTURE = "amd64"
 #: Enterprise Linux bases, the same set as the OpenShift Admin Toolkit.
 BASES = openshift_catalog.BASES
 DEFAULT_BASE = "AlmaLinux 10"
-EL_MAJORS = ("9", "10")
 
 GH = "https://github.com"
 

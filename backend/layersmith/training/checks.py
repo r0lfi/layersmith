@@ -56,6 +56,28 @@ def parse_output(text: str) -> dict | None:
     return None
 
 
+def toolkit_summary(tests: dict, build_status: str, recorded: dict | None) -> dict:
+    """Check rows of a toolkit image (OpenShift, opencode), plus the tool versions the user check recorded."""
+    results = (recorded or {}).get("results") or {}
+    rows = []
+    for test_id, test in tests.items():
+        result = results.get(test_id)
+        if result:
+            status = result.get("status") if result.get("status") in ("passed", "failed") else "failed"
+        else:
+            status = "not_run"
+        steps = (result or {}).get("steps") or []
+        if not result:
+            summary = "Running…" if build_status == "testing" else "Not run for this build."
+        else:
+            failed = [s for s in steps if s.get("status") == "failed"]
+            summary = ("; ".join(f"{s['name']}: {str(s.get('detail', ''))[:200]}" for s in failed[:3]) if failed
+                       else f"{len(steps)} steps passed")
+        rows.append({"id": test_id, **test, "status": status, "summary": summary, "steps": steps})
+    tools = ((results.get("user") or {}).get("info") or {}).get("tools") or []
+    return {"rows": rows, "tools": [t for t in tools if isinstance(t, dict)]}
+
+
 def gpu_command(recipe: dict, image: str) -> dict:
     return {
         "docker": f"docker run --rm --gpus all --shm-size=16g {image} layersmith-check gpu --json",
