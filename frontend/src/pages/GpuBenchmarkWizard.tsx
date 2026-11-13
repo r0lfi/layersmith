@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import {
   api, formatDecimalBytes, GpuBenchmarkCatalog, GpuBenchmarkMirrorKey, GpuBenchmarkRequest, GpuBenchmarkResolve,
   ModelCatalog,
 } from "../api";
 import { Banner, Card, Field } from "../components/ui";
-import { BuildActions, INVALID_IMAGE, NameFields, useImageNames, WizardHeader } from "../components/ImageWizard";
+import { BuildActions, INVALID_IMAGE, NameFields, useBuildFlow, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const TEMPLATE = "NVIDIA GPU & LLM Benchmark";
 
@@ -29,7 +29,6 @@ const MIRRORS: [GpuBenchmarkMirrorKey, string][] = [
 ];
 
 export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void }) {
-  const navigate = useNavigate();
   const [catalog, setCatalog] = useState<GpuBenchmarkCatalog | null>(null);
   const [request, setRequest] = useState<GpuBenchmarkRequest>({
     cuda_version: "13.0.2", python_version: "3.12", tools: ["llm", "compute", "memory", "nccl"],
@@ -40,9 +39,7 @@ export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void })
   });
   const { name, repository, tag, description, imageRef, archive, validImage } = names;
   const [resolved, setResolved] = useState<GpuBenchmarkResolve | null>(null);
-  const [containerfile, setContainerfile] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
   const [modelCatalog, setModelCatalog] = useState<ModelCatalog | null>(null);
   //: Catalogue keys to bring along in the GPU kit; the smoke test by default.
   const [models, setModels] = useState<string[]>(["qwen2.5-0.5b-instruct"]);
@@ -75,33 +72,17 @@ export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void })
     }));
   }
 
-  async function preview() {
-    setError(null);
-    try {
-      const value = await api.preview({ name: name || "gpu-benchmark", description, template: TEMPLATE, spec });
-      setContainerfile(value.containerfile);
-    } catch (exc) {
-      setError((exc as Error).message);
-    }
-  }
+  const preview = () => previewSpec({ name: name || "gpu-benchmark", description, template: TEMPLATE, spec });
 
-  async function build() {
+  function build() {
     if (!resolved?.ok || !validImage) return;
-    setBusy(true);
-    setError(null);
-    try {
-      // Start the model downloads first, so they run while the image builds.
+    // Start the model downloads first, so they run while the image builds.
+    startBuild({ name, description, repository, template: TEMPLATE, spec }, tag, async () => {
       for (const key of chosenModels) {
         const entry = modelCatalog?.models.find((item) => item.key === key);
         if (entry && !entry.local) await api.requestModel({ repo_id: entry.repo_id, catalog_key: key });
       }
-      const project = await api.createProject({ name, description, repository, template: TEMPLATE, mode: "gui", spec });
-      const result = await api.startBuild(project.id, tag);
-      navigate(`/builds/${result.id}`);
-    } catch (exc) {
-      setError((exc as Error).message);
-      setBusy(false);
-    }
+    });
   }
 
   if (!catalog) return error ? <Banner>{error}</Banner> : <p className="dim">Loading NVIDIA benchmark options…</p>;

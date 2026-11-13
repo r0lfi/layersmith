@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import {
   api, StackCatalog, StackModelRequest, StackRequest, StackResolve, StackRole, StackRoute,
 } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock } from "../components/Training";
+import { useBuildFlow } from "../components/ImageWizard";
 
 const STEPS = ["Hardware and runtime", "Models", "Roles and routing", "Optional components", "Review", "Build"];
 const ROLES: StackRole[] = ["general", "coding", "reasoning", "math", "fast"];
@@ -17,15 +17,12 @@ const lines = (text: string) => text.split("\n").map((line) => line.trim()).filt
 const numberOr = (value: string, fallback: number | null) => (value.trim() === "" ? fallback : Number(value));
 
 export default function LlmStackWizard({ onLeave }: { onLeave: () => void }) {
-  const navigate = useNavigate();
   const [catalog, setCatalog] = useState<StackCatalog | null>(null);
   const [request, setRequest] = useState<StackRequest | null>(null);
   const [resolved, setResolved] = useState<StackResolve | null>(null);
   const [step, setStep] = useState(0);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
   const [tag, setTag] = useState("1.0.0");
-  const [containerfile, setContainerfile] = useState("");
   const [showConfig, setShowConfig] = useState(false);
   const [facts, setFacts] = useState<Record<number, string>>({});
 
@@ -85,30 +82,14 @@ export default function LlmStackWizard({ onLeave }: { onLeave: () => void }) {
     }
   }
 
-  async function preview() {
-    try {
-      const value = await api.preview({ name: request!.name, description: "", template: catalog!.profile.name, spec });
-      setContainerfile(value.containerfile);
-    } catch (exc) {
-      setError((exc as Error).message);
-    }
-  }
+  const preview = () => previewSpec({ name: request!.name, description: "", template: catalog!.profile.name, spec });
 
-  async function build() {
+  function build() {
     if (!resolved?.ok) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const project = await api.createProject({
-        name: request!.name, repository, template: catalog!.profile.name, mode: "gui", spec,
-        description: `${catalog!.profile.name}: ${request!.models.map((m) => m.alias).join(", ")}`,
-      });
-      const result = await api.startBuild(project.id, tag);
-      navigate(`/builds/${result.id}`);
-    } catch (exc) {
-      setError((exc as Error).message);
-      setBusy(false);
-    }
+    startBuild({
+      name: request!.name, repository, template: catalog!.profile.name, spec,
+      description: `${catalog!.profile.name}: ${request!.models.map((m) => m.alias).join(", ")}`,
+    }, tag);
   }
 
   return (

@@ -1,22 +1,18 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { api, OpenShiftCatalog, OpenShiftRequest, OpenShiftResolve } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock } from "../components/Training";
-import { BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, useImageNames, WizardHeader } from "../components/ImageWizard";
+import { BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, useBuildFlow, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const SAME_AS_CLIENT = "";
 
 export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
-  const navigate = useNavigate();
   const [catalog, setCatalog] = useState<OpenShiftCatalog | null>(null);
   const [request, setRequest] = useState<OpenShiftRequest | null>(null);
   const [resolved, setResolved] = useState<OpenShiftResolve | null>(null);
   const names = useImageNames({ name: "openshift-admin", repository: "localhost/openshift-admin" });
   const { name, repository, tag, description, imageRef, archive, validImage } = names;
-  const [containerfile, setContainerfile] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
 
   useEffect(() => {
     api.openshiftCatalog().then((value) => {
@@ -62,31 +58,11 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
     update({ versions });
   }
 
-  async function preview() {
-    setError(null);
-    try {
-      const value = await api.preview({ name: name || "openshift-admin", description, template: catalog!.profile.name, spec });
-      setContainerfile(value.containerfile);
-    } catch (exc) {
-      setError((exc as Error).message);
-    }
-  }
+  const preview = () => previewSpec({ name: name || "openshift-admin", description, template: catalog!.profile.name, spec });
 
-  async function build() {
+  function build() {
     if (!resolved?.ok || !validImage) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const project = await api.createProject({
-        name, repository, template: catalog!.profile.name, mode: "gui", spec,
-        description: description || `${catalog!.profile.name}, OpenShift clients ${request!.ocp_version}`,
-      });
-      const result = await api.startBuild(project.id, tag);
-      navigate(`/builds/${result.id}`);
-    } catch (exc) {
-      setError((exc as Error).message);
-      setBusy(false);
-    }
+    startBuild({ name, repository, template: catalog!.profile.name, spec, description: description || `${catalog!.profile.name}, OpenShift clients ${request!.ocp_version}` }, tag);
   }
 
   return (

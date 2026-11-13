@@ -1,9 +1,8 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { api, OpencodeCatalog, OpencodeRequest, OpencodeResolve } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock } from "../components/Training";
-import { BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, useImageNames, WizardHeader } from "../components/ImageWizard";
+import { BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, useBuildFlow, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const DIAGRAM = `host                                shared container "opencode" (always running)
 $ cd ~/projects/app
@@ -12,15 +11,12 @@ $ opencode  --sudo-->  opencode-enter  --exec as you-->  opencode
 /home is shared at the same path; /etc/opencode holds the site settings (your LLM endpoint)`;
 
 export default function OpencodeWizard({ onLeave }: { onLeave: () => void }) {
-  const navigate = useNavigate();
   const [catalog, setCatalog] = useState<OpencodeCatalog | null>(null);
   const [request, setRequest] = useState<OpencodeRequest | null>(null);
   const [resolved, setResolved] = useState<OpencodeResolve | null>(null);
   const names = useImageNames({ name: "opencode", repository: "localhost/opencode" });
   const { name, repository, tag, description, imageRef, archive, validImage } = names;
-  const [containerfile, setContainerfile] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
 
   useEffect(() => {
     api.opencodeCatalog().then((value) => {
@@ -51,31 +47,11 @@ export default function OpencodeWizard({ onLeave }: { onLeave: () => void }) {
     update({ optional: on ? [...request!.optional, id] : request!.optional.filter((value) => value !== id) });
   }
 
-  async function preview() {
-    setError(null);
-    try {
-      const value = await api.preview({ name: name || "opencode", description, template: catalog!.profile.name, spec });
-      setContainerfile(value.containerfile);
-    } catch (exc) {
-      setError((exc as Error).message);
-    }
-  }
+  const preview = () => previewSpec({ name: name || "opencode", description, template: catalog!.profile.name, spec });
 
-  async function build() {
+  function build() {
     if (!resolved?.ok || !validImage) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const project = await api.createProject({
-        name, repository, template: catalog!.profile.name, mode: "gui", spec,
-        description: description || `${catalog!.profile.name}, opencode ${request!.opencode_version}`,
-      });
-      const result = await api.startBuild(project.id, tag);
-      navigate(`/builds/${result.id}`);
-    } catch (exc) {
-      setError((exc as Error).message);
-      setBusy(false);
-    }
+    startBuild({ name, repository, template: catalog!.profile.name, spec, description: description || `${catalog!.profile.name}, opencode ${request!.opencode_version}` }, tag);
   }
 
   return (

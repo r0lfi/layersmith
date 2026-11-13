@@ -1,4 +1,4 @@
-import { api, Build, formatBytes, formatDecimalBytes, OpenShiftTestRow } from "../api";
+import { api, Build, DownloadFile, formatBytes, formatDecimalBytes, OpenShiftTestRow } from "../api";
 import { Banner, Card } from "./ui";
 import { CheckList, CodeBlock } from "./Training";
 import { DownloadAllButton } from "./DownloadAll";
@@ -6,6 +6,43 @@ import { DownloadAllButton } from "./DownloadAll";
 /** OpenShift and opencode check rows: the user they ran as goes next to the label. */
 export function CheckRows({ rows }: { rows: OpenShiftTestRow[] }) {
   return <CheckList rows={rows.map((row) => ({ ...row, note: `as ${row.runs_as}`, text: row.what }))} />;
+}
+
+/** Tools found in the image by the user check, as OpenShift and opencode builds record them. */
+export function InstalledTools({ tools }: { tools: { tool: string; binary: string; version: string; status: string; path: string }[] }) {
+  return (
+    <table className="table">
+      <thead><tr><th>Tool</th><th>Binary</th><th>Version</th><th>Status</th><th>Path</th></tr></thead>
+      <tbody>
+        {tools.map((tool) => (
+          <tr key={tool.binary}>
+            <td data-label="Tool">{tool.tool}</td>
+            <td data-label="Binary" className="mono">{tool.binary}</td>
+            <td data-label="Version" className="mono">{tool.version}</td>
+            <td data-label="Status" className={tool.status === "ok" ? "" : "warn-text"}>{tool.status}</td>
+            <td data-label="Path" className="mono faint">{tool.path}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Download all for the whole-image TAR with its installer and README. */
+export function WholeImageDownload({ build, files, nextStep, host }: {
+  build: Build; files: DownloadFile[]; nextStep: string; host: string;
+}) {
+  if (build.status !== "ready" || files.length === 0) return null;
+  return (
+    <div style={{ marginBottom: "0.8rem" }}>
+      <DownloadAllButton files={files} nextStep={nextStep} host={host} />
+      <p className="faint" style={{ margin: "0.4rem 0 0" }}>
+        The whole image as one TAR file ({formatDecimalBytes(build.export_size)}) with the installer and README. If
+        files of 1 GB or more are stopped on the way, use the split archive above instead: the same scripts, with the
+        image in parts.
+      </p>
+    </div>
+  );
 }
 
 /** Everything a finished OpenShift Admin Toolkit build shows on its page. */
@@ -55,36 +92,14 @@ export function OpenShiftPanel({ build }: { build: Build }) {
                 reported, never counted as installed.
               </Banner>
             )}
-            <table className="table">
-              <thead><tr><th>Tool</th><th>Binary</th><th>Version</th><th>Status</th><th>Path</th></tr></thead>
-              <tbody>
-                {detail.tools_installed.map((tool) => (
-                  <tr key={tool.binary}>
-                    <td data-label="Tool">{tool.tool}</td>
-                    <td data-label="Binary" className="mono">{tool.binary}</td>
-                    <td data-label="Version" className="mono">{tool.version}</td>
-                    <td data-label="Status" className={tool.status === "ok" ? "" : "warn-text"}>{tool.status}</td>
-                    <td data-label="Path" className="mono faint">{tool.path}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <InstalledTools tools={detail.tools_installed} />
             {ready && <p className="faint"><a href={api.openshiftFileUrl(build.id, "versions.json")}>versions.json</a> · <a href={api.openshiftFileUrl(build.id, "checks.json")}>checks.json</a></p>}
           </>
         )}
       </Card></div>
 
       <div style={{ marginTop: "1rem" }}><Card title="Always running: the openshift-admin command">
-        {ready && detail.downloads.length > 0 && (
-          <div style={{ marginBottom: "0.8rem" }}>
-            <DownloadAllButton files={detail.downloads} nextStep={c.install} host="workstation" />
-            <p className="faint" style={{ margin: "0.4rem 0 0" }}>
-              The whole image as one TAR file ({formatDecimalBytes(build.export_size)}) with the installer and README. If
-              files of 1 GB or more are stopped on the way, use the split archive above instead: the same scripts, with the
-              image in parts.
-            </p>
-          </div>
-        )}
+        <WholeImageDownload build={build} files={detail.downloads} nextStep={c.install} host="workstation" />
         <p className="faint" style={{ marginTop: 0 }}>
           One shared container for the host, installed once by an administrator: every member of the{" "}
           <span className="mono">openshift-admin</span> group types <span className="mono">openshift-admin</span> and is

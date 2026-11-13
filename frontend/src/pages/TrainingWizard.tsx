@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { api, formatBytes, formatDuration, TrainingCatalog, TrainingRequest, TrainingResolve } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock, ExportList, ToolCard } from "../components/Training";
+import { DraftNameFields, useBuildFlow } from "../components/ImageWizard";
 
 const STEPS = ["Purpose", "Hardware", "Software", "Add-ons", "Image", "Review"] as const;
 
@@ -32,7 +32,6 @@ function request(draft: Draft): TrainingRequest {
 }
 
 export default function TrainingWizard({ onLeave }: { onLeave: () => void }) {
-  const navigate = useNavigate();
   const [catalog, setCatalog] = useState<TrainingCatalog | null>(null);
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Draft>({
@@ -50,8 +49,7 @@ export default function TrainingWizard({ onLeave }: { onLeave: () => void }) {
   });
   const [resolved, setResolved] = useState<TrainingResolve | null>(null);
   const [preview, setPreview] = useState<{ containerfile: string; packages: string[]; warnings: string[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { error, setError, busy, startBuild } = useBuildFlow();
 
   const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
 
@@ -119,24 +117,11 @@ export default function TrainingWizard({ onLeave }: { onLeave: () => void }) {
     });
   }
 
-  async function create() {
-    setBusy(true);
-    setError(null);
-    try {
-      const project = await api.createProject({
-        name: draft.name,
-        description: draft.description,
-        repository: draft.repository || undefined,
-        template: `LLM: ${profile?.name ?? draft.profile}`,
-        mode: "gui",
-        spec,
-      });
-      const build = await api.startBuild(project.id, draft.imageVersion);
-      navigate(`/builds/${build.id}`);
-    } catch (exc) {
-      setError((exc as Error).message);
-      setBusy(false);
-    }
+  function create() {
+    startBuild({
+      name: draft.name, description: draft.description, repository: draft.repository || undefined,
+      template: `LLM: ${profile?.name ?? draft.profile}`, spec,
+    }, draft.imageVersion);
   }
 
   const recommendation = resolved?.recommendation;
@@ -414,23 +399,7 @@ export default function TrainingWizard({ onLeave }: { onLeave: () => void }) {
           </>
         )}
 
-        {step === 4 && (
-          <>
-            <Field label="Image name" hint="Lowercase letters, digits and dashes.">
-              <input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder="llm-finetune" />
-            </Field>
-            <Field label="Repository" hint="Defaults to the configured namespace plus the image name.">
-              <input value={draft.repository} onChange={(event) => update({ repository: event.target.value })}
-                     placeholder="layersmith/llm-finetune" />
-            </Field>
-            <Field label="Version" hint="Versions are immutable: a version is built once.">
-              <input value={draft.imageVersion} onChange={(event) => update({ imageVersion: event.target.value })} />
-            </Field>
-            <Field label="Description">
-              <input value={draft.description} onChange={(event) => update({ description: event.target.value })} />
-            </Field>
-          </>
-        )}
+        {step === 4 && <DraftNameFields draft={draft} update={update} example="llm-finetune" />}
 
         {step === 5 && recipe && (
           <>

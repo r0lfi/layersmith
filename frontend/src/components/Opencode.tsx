@@ -1,8 +1,7 @@
-import { api, Build, formatBytes, formatDecimalBytes } from "../api";
+import { api, Build, formatBytes } from "../api";
 import { Banner, Card } from "./ui";
 import { CodeBlock } from "./Training";
-import { DownloadAllButton } from "./DownloadAll";
-import { CheckRows } from "./OpenShift";
+import { CheckRows, InstalledTools, WholeImageDownload } from "./OpenShift";
 
 /** Everything a finished opencode Shared Terminal build shows on its page. */
 export function OpencodePanel({ build }: { build: Build }) {
@@ -10,7 +9,6 @@ export function OpencodePanel({ build }: { build: Build }) {
   if (detail.error) return <Card title="opencode Shared Terminal"><Banner>{detail.error}</Banner></Card>;
   const recipe = detail.recipe;
   const c = detail.commands;
-  const ready = build.status === "ready";
   const problems = detail.tools_installed.filter((tool) => tool.status !== "ok");
 
   return (
@@ -44,36 +42,14 @@ export function OpencodePanel({ build }: { build: Build }) {
             {problems.length > 0 && (
               <Banner kind="warn">{problems.map((tool) => `${tool.binary}: ${tool.status}`).join(", ")}</Banner>
             )}
-            <table className="table">
-              <thead><tr><th>Tool</th><th>Binary</th><th>Version</th><th>Status</th><th>Path</th></tr></thead>
-              <tbody>
-                {detail.tools_installed.map((tool) => (
-                  <tr key={tool.binary}>
-                    <td data-label="Tool">{tool.tool}</td>
-                    <td data-label="Binary" className="mono">{tool.binary}</td>
-                    <td data-label="Version" className="mono">{tool.version}</td>
-                    <td data-label="Status" className={tool.status === "ok" ? "" : "warn-text"}>{tool.status}</td>
-                    <td data-label="Path" className="mono faint">{tool.path}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <InstalledTools tools={detail.tools_installed} />
           </>
         )}
       </Card></div>
 
       <div className="grid two" style={{ marginTop: "1rem" }}>
         <Card title="Install on the host (once, as root)">
-          {ready && detail.downloads.length > 0 && (
-            <div style={{ marginBottom: "0.8rem" }}>
-              <DownloadAllButton files={detail.downloads} nextStep={c.install} host="air-gapped host" />
-              <p className="faint" style={{ margin: "0.4rem 0 0" }}>
-                The whole image as one TAR file ({formatDecimalBytes(build.export_size)}) with the installer and README. If
-                files of 1 GB or more are stopped on the way, use the split archive above instead: the same scripts, with the
-                image in parts.
-              </p>
-            </div>
-          )}
+          <WholeImageDownload build={build} files={detail.downloads} nextStep={c.install} host="air-gapped host" />
           <CodeBlock code={`${c.verify}\n${c.install}`} />
           <p className="faint">
             <a href={api.opencodeFileUrl(build.id, "install-host.sh")}>install-host.sh</a> loads the image, takes the host

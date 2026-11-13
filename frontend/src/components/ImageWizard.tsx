@@ -1,4 +1,6 @@
 import { ReactNode, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { api } from "../api";
 import { Field } from "./ui";
 
 /** Name, repository, tag and description of the image a wizard builds, with what follows from them. */
@@ -19,6 +21,40 @@ export function useImageNames(initial: { name?: string; repository?: string; des
 }
 
 export type ImageNames = ReturnType<typeof useImageNames>;
+
+/** Error, busy and Containerfile state, the preview call and the create-project-then-build step of every wizard. */
+export function useBuildFlow() {
+  const navigate = useNavigate();
+  const [containerfile, setContainerfile] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function previewSpec(body: { name: string; description: string; template: string; spec: unknown }) {
+    setError(null);
+    try {
+      setContainerfile((await api.preview(body)).containerfile);
+    } catch (exc) {
+      setError((exc as Error).message);
+    }
+  }
+
+  /** Creates the project, starts its build and opens the build page; `before` runs first (e.g. model downloads). */
+  async function startBuild(project: Record<string, unknown>, version: string, before?: () => Promise<void>) {
+    setBusy(true);
+    setError(null);
+    try {
+      await before?.();
+      const created = await api.createProject({ ...project, mode: "gui" });
+      const build = await api.startBuild(created.id, version);
+      navigate(`/builds/${build.id}`);
+    } catch (exc) {
+      setError((exc as Error).message);
+      setBusy(false);
+    }
+  }
+
+  return { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild };
+}
 
 export const INVALID_IMAGE = "Use a lowercase name, a valid repository path and a version tag such as 1.0.0.";
 
@@ -52,6 +88,31 @@ export function NameFields({ names, tagLabel = "Tag (version)", onEdit }: {
       </Field>
       <Field label="Description">
         <input value={names.description} onChange={(event) => names.setDescription(event.target.value)} />
+      </Field>
+    </>
+  );
+}
+
+/** Name step of the general and training wizards; `example` is the placeholder image name. */
+export function DraftNameFields({ draft, update, example }: {
+  draft: { name: string; repository: string; imageVersion: string; description: string };
+  update: (patch: { name?: string; repository?: string; imageVersion?: string; description?: string }) => void;
+  example: string;
+}) {
+  return (
+    <>
+      <Field label="Image name" hint="Lowercase letters, digits and dashes.">
+        <input value={draft.name} onChange={(event) => update({ name: event.target.value })} placeholder={example} />
+      </Field>
+      <Field label="Repository" hint="Defaults to the configured namespace plus the image name.">
+        <input value={draft.repository} onChange={(event) => update({ repository: event.target.value })}
+               placeholder={`layersmith/${example}`} />
+      </Field>
+      <Field label="Version" hint="Versions are immutable: a version is built once.">
+        <input value={draft.imageVersion} onChange={(event) => update({ imageVersion: event.target.value })} />
+      </Field>
+      <Field label="Description">
+        <input value={draft.description} onChange={(event) => update({ description: event.target.value })} />
       </Field>
     </>
   );

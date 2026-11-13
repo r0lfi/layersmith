@@ -2,7 +2,7 @@ import { Fragment, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { AimlCatalog, AimlRequest, AimlResolve, api, CompatRow } from "../api";
 import { Banner, Card, Field } from "../components/ui";
-import { BuildActions, INVALID_IMAGE, NameFields, useImageNames, WizardHeader } from "../components/ImageWizard";
+import { BuildActions, INVALID_IMAGE, NameFields, useBuildFlow, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const STATUS_ICON: Record<string, string> = { pass: "✓", warn: "!", fail: "✕", unknown: "?" };
 const EVIDENCE: Record<string, string> = {
@@ -44,11 +44,9 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
   const names = useImageNames();
   const { name, setName, repository, setRepository, tag, description, imageRef, archive, validImage } = names;
   const [touchedNames, setTouchedNames] = useState(false);
-  const [containerfile, setContainerfile] = useState("");
+  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
   const [upstream, setUpstream] = useState<Awaited<ReturnType<typeof api.aimlUpstream>> | null>(null);
   const [checkingUpstream, setCheckingUpstream] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     api.aimlCatalog().then(setCatalog, (exc: Error) => setError(exc.message));
@@ -113,31 +111,14 @@ export default function AiMlWizard({ onLeave }: { onLeave: () => void }) {
     }
   }
 
-  async function preview() {
-    setError(null);
-    try {
-      const value = await api.preview({ name: name || "ai-image", description, template: template.name, spec });
-      setContainerfile(value.containerfile);
-    } catch (exc) {
-      setError((exc as Error).message);
-    }
-  }
+  const preview = () => previewSpec({ name: name || "ai-image", description, template: template.name, spec });
 
-  async function build() {
+  function build() {
     if (!resolved?.ok || !validImage) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const project = await api.createProject({
-        name, description: description || `${template.name} ${recipe?.version ?? ""}`.trim(), repository,
-        template: template.name, mode: "gui", spec,
-      });
-      const result = await api.startBuild(project.id, tag);
-      navigate(`/builds/${result.id}`);
-    } catch (exc) {
-      setError((exc as Error).message);
-      setBusy(false);
-    }
+    startBuild({
+      name, description: description || `${template.name} ${recipe?.version ?? ""}`.trim(), repository,
+      template: template.name, spec,
+    }, tag);
   }
 
   const blocking = resolved && !resolved.ok;

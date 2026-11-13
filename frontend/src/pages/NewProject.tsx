@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api, Catalog, Spec } from "../api";
 import { Banner, Card, Field, useLoad } from "../components/ui";
+import { DraftNameFields, useBuildFlow } from "../components/ImageWizard";
 import TrainingWizard from "./TrainingWizard";
 import GpuBenchmarkWizard from "./GpuBenchmarkWizard";
 import AiMlWizard from "./AiMlWizard";
@@ -129,13 +130,11 @@ export default function NewProject() {
 
 function GeneralWizard() {
   const [params] = useSearchParams();
-  const navigate = useNavigate();
   const { data: catalog, error: catalogError } = useLoad(() => api.catalog());
   const [step, setStep] = useState(0);
   const [draft, setDraft] = useState<Draft>({ ...EMPTY, template: params.get("template") ?? EMPTY.template });
   const [preview, setPreview] = useState<{ containerfile: string; packages: string[]; warnings: string[] } | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { error, setError, busy, startBuild } = useBuildFlow();
 
   const update = (patch: Partial<Draft>) => setDraft((current) => ({ ...current, ...patch }));
 
@@ -177,25 +176,12 @@ function GeneralWizard() {
 
   const distribution = catalog.distributions.find((entry) => entry.name === draft.distribution);
 
-  async function create() {
+  function create() {
     if (!spec) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const project = await api.createProject({
-        name: draft.name,
-        description: draft.description,
-        repository: draft.repository || undefined,
-        template: draft.template,
-        mode: "gui",
-        spec,
-      });
-      const build = await api.startBuild(project.id, draft.imageVersion);
-      navigate(`/builds/${build.id}`);
-    } catch (exc) {
-      setError((exc as Error).message);
-      setBusy(false);
-    }
+    startBuild({
+      name: draft.name, description: draft.description, repository: draft.repository || undefined,
+      template: draft.template, spec,
+    }, draft.imageVersion);
   }
 
   const canAdvance = () => {
@@ -462,30 +448,7 @@ function GeneralWizard() {
           </>
         )}
 
-        {step === 7 && (
-          <>
-            <Field label="Image name" hint="Lowercase letters, digits and dashes.">
-              <input
-                value={draft.name}
-                onChange={(event) => update({ name: event.target.value })}
-                placeholder="network-tools"
-              />
-            </Field>
-            <Field label="Repository" hint="Defaults to the configured namespace plus the image name.">
-              <input
-                value={draft.repository}
-                onChange={(event) => update({ repository: event.target.value })}
-                placeholder="layersmith/network-tools"
-              />
-            </Field>
-            <Field label="Version" hint="Versions are immutable: a version is built once.">
-              <input value={draft.imageVersion} onChange={(event) => update({ imageVersion: event.target.value })} />
-            </Field>
-            <Field label="Description">
-              <input value={draft.description} onChange={(event) => update({ description: event.target.value })} />
-            </Field>
-          </>
-        )}
+        {step === 7 && <DraftNameFields draft={draft} update={update} example="network-tools" />}
 
         {step === 8 && (
           <>
