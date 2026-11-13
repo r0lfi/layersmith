@@ -43,7 +43,7 @@ def _connect(host: str, port: int) -> str:
 def _static_dir(settings) -> Path:
     if getattr(settings, "static_dir", None):
         return Path(settings.static_dir)
-    return Path(__file__).resolve().parents[2] / "static"  # the same place api.py serves it from
+    return Path(__file__).resolve().parents[2] / "static"  # the same place the API (layersmith/api) serves it from
 
 
 def frontend_external(static: Path) -> list[str]:

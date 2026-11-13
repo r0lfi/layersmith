@@ -6,6 +6,9 @@ tests and local builds; CI runs backend `pytest` and frontend `npm run build`.
 - Code: backend in `backend/` (FastAPI, `layersmith` package, tests in
   `backend/tests`), frontend in `frontend/` (built assets are copied to
   `backend/static`). Do not hand-edit `frontend/dist` or `backend/static`.
+- HTTP API: `backend/layersmith/api/`, one module per area with its own
+  `router`; shared helpers in `common.py`, `create_app` and `ROUTERS` in
+  `__init__.py`. A new area gets its own module and an entry in `ROUTERS`.
 - Run `.venv/bin/pytest` in `backend/` and `npm run build` in `frontend/`
   before committing.
 - Commit as `r0lfi <rolf@linux.com>` (author and committer). No
@@ -21,7 +24,9 @@ Less code, fewer dependencies, less complexity, smaller attack surface.
 When goals conflict: 1) security and correct behaviour, 2) simplicity and
 maintainability, 3) performance and resource use, 4) least code and
 dependencies. Fewer lines never justify code that is harder to read, test or
-secure. CONTRIBUTING.md "What the code expects" also applies.
+secure; more code is right when it makes things faster, more efficient or
+clearer. "Less code" means: no more advanced than the need, not a line target.
+CONTRIBUTING.md "What the code expects" also applies.
 
 - Write the least code that solves the actual need. No speculative features,
   extra layers, wrappers or patterns "for later". Prefer the standard library

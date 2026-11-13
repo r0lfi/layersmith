@@ -15,8 +15,9 @@ from pathlib import Path
 
 import pytest
 
-from layersmith.api import (GpuBenchmarkResolveIn, ProjectIn, _gpu_benchmark_detail, gpu_benchmark_catalog_view,
-                            gpu_benchmark_resolve, preview)
+from layersmith.api.gpu_benchmark import (GpuBenchmarkResolveIn, _gpu_benchmark_detail, gpu_benchmark_catalog_view,
+                                         gpu_benchmark_resolve)
+from layersmith.api.projects import ProjectIn, preview
 from layersmith.core import containerfile as cf
 from layersmith.core.spec import InvalidSpec, export_filename, validate_spec
 from layersmith.gpu_benchmark import catalog, render
