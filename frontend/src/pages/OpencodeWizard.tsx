@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import { api, OpencodeCatalog, OpencodeRequest, OpencodeResolve } from "../api";
+import { api, OpencodeRequest } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock } from "../components/Training";
-import { BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, useBuildFlow, useImageNames, WizardHeader } from "../components/ImageWizard";
+import {
+  BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, ProfileHeader, RecipeSummary, useBuildFlow, useCatalogRequest, useImageNames,
+} from "../components/ImageWizard";
 
 const DIAGRAM = `host                                shared container "opencode" (always running)
 $ cd ~/projects/app
@@ -11,35 +12,16 @@ $ opencode  --sudo-->  opencode-enter  --exec as you-->  opencode
 /home is shared at the same path; /etc/opencode holds the site settings (your LLM endpoint)`;
 
 export default function OpencodeWizard({ onLeave }: { onLeave: () => void }) {
-  const [catalog, setCatalog] = useState<OpencodeCatalog | null>(null);
-  const [request, setRequest] = useState<OpencodeRequest | null>(null);
-  const [resolved, setResolved] = useState<OpencodeResolve | null>(null);
   const names = useImageNames({ name: "opencode", repository: "localhost/opencode" });
   const { name, repository, tag, description, imageRef, archive, validImage } = names;
-  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
-
-  useEffect(() => {
-    api.opencodeCatalog().then((value) => {
-      setCatalog(value);
-      setRequest({ base: value.default_base, opencode_version: value.default_version, cpu: value.default_cpu,
-                   optional: [...value.default_optional] });
-    }, (exc: Error) => setError(exc.message));
-  }, []);
-
-  useEffect(() => {
-    if (!request) return;
-    let cancelled = false;
-    setContainerfile("");
-    const timer = setTimeout(() => {
-      api.opencodeResolve(request).then((value) => !cancelled && setResolved(value),
-        (exc: Error) => !cancelled && setError(exc.message));
-    }, 250);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [request]);
+  const flow = useBuildFlow();
+  const { containerfile, error, busy, previewSpec, startBuild } = flow;
+  const { catalog, request, setRequest, resolved } = useCatalogRequest(api.opencodeCatalog, (value): OpencodeRequest => ({
+    base: value.default_base, opencode_version: value.default_version, cpu: value.default_cpu, optional: [...value.default_optional],
+  }), api.opencodeResolve, flow);
 
   if (!catalog || !request) return error ? <Banner>{error}</Banner> : <p className="dim">Loading the opencode Shared Terminal…</p>;
 
-  const recipe = resolved?.ok ? resolved.recipe : undefined;
   const update = (patch: Partial<OpencodeRequest>) => setRequest({ ...request, ...patch });
   const spec = { opencode: request };
 
@@ -56,11 +38,7 @@ export default function OpencodeWizard({ onLeave }: { onLeave: () => void }) {
 
   return (
     <div style={{ marginTop: "1rem" }}>
-      <WizardHeader onLeave={onLeave}>
-        <h2 style={{ margin: 0 }}>{catalog.profile.name}</h2>
-        <p className="dim" style={{ marginBottom: 0 }}>{catalog.profile.description}</p>
-        <p className="faint" style={{ marginTop: "0.2rem" }}>{catalog.profile.category} · profile v{catalog.profile.version}</p>
-      </WizardHeader>
+      <ProfileHeader profile={catalog.profile} onLeave={onLeave} />
       {error && <Banner>{error}</Banner>}
 
       <div className="grid two">
@@ -153,15 +131,7 @@ export default function OpencodeWizard({ onLeave }: { onLeave: () => void }) {
         </Card>
 
         <Card title="5. Validate">
-          {resolved && !resolved.ok && <Banner>{resolved.error}</Banner>}
-          {recipe?.warnings.map((warning) => <Banner key={warning} kind="warn">{warning}</Banner>)}
-          {recipe && (
-            <dl className="kv">
-              <dt>Downloads</dt><dd>{recipe.tools.filter((t) => t.enabled && t.kind === "download").map((t) => `${t.label} ${t.version}`).join(", ")}</dd>
-              <dt>Packages</dt><dd>{recipe.packages.length} from the base's repositories, all updated at build time</dd>
-              <dt>Size</dt><dd>about {recipe.estimated_size_gb} GB unpacked</dd>
-            </dl>
-          )}
+          <RecipeSummary resolved={resolved} />
           <h4>On the host, after the build</h4>
           <CodeBlock code={`sudo bash install-host.sh --archive ${archive}\nsudo usermod -aG opencode alice\n\n# as alice, in a project:\nopencode`} />
         </Card>

@@ -1,39 +1,21 @@
-import { useEffect, useState } from "react";
-import { api, OpenShiftCatalog, OpenShiftRequest, OpenShiftResolve } from "../api";
+import { api, OpenShiftRequest } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock } from "../components/Training";
-import { BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, useBuildFlow, useImageNames, WizardHeader } from "../components/ImageWizard";
+import {
+  BuildActions, ElBaseFields, INVALID_IMAGE, NameFields, ProfileHeader, RecipeSummary, useBuildFlow, useCatalogRequest, useImageNames,
+} from "../components/ImageWizard";
 
 const SAME_AS_CLIENT = "";
 
 export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
-  const [catalog, setCatalog] = useState<OpenShiftCatalog | null>(null);
-  const [request, setRequest] = useState<OpenShiftRequest | null>(null);
-  const [resolved, setResolved] = useState<OpenShiftResolve | null>(null);
   const names = useImageNames({ name: "openshift-admin", repository: "localhost/openshift-admin" });
   const { name, repository, tag, description, imageRef, archive, validImage } = names;
-  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
-
-  useEffect(() => {
-    api.openshiftCatalog().then((value) => {
-      setCatalog(value);
-      setRequest({
-        base: value.default_base, ocp_version: value.default_ocp, versions: {}, optional: [...value.optional],
-        timezone: value.defaults.timezone, prod_pattern: value.defaults.prod_pattern,
-      });
-    }, (exc: Error) => setError(exc.message));
-  }, []);
-
-  useEffect(() => {
-    if (!request) return;
-    let cancelled = false;
-    setContainerfile("");
-    const timer = setTimeout(() => {
-      api.openshiftResolve(request).then((value) => !cancelled && setResolved(value),
-        (exc: Error) => !cancelled && setError(exc.message));
-    }, 250);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [request]);
+  const flow = useBuildFlow();
+  const { containerfile, error, busy, previewSpec, startBuild } = flow;
+  const { catalog, request, setRequest, resolved } = useCatalogRequest(api.openshiftCatalog, (value): OpenShiftRequest => ({
+    base: value.default_base, ocp_version: value.default_ocp, versions: {}, optional: [...value.optional],
+    timezone: value.defaults.timezone, prod_pattern: value.defaults.prod_pattern,
+  }), api.openshiftResolve, flow);
 
   if (!catalog || !request) return error ? <Banner>{error}</Banner> : <p className="dim">Loading the OpenShift Admin Toolkit…</p>;
 
@@ -67,11 +49,7 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
 
   return (
     <div style={{ marginTop: "1rem" }}>
-      <WizardHeader onLeave={onLeave}>
-        <h2 style={{ margin: 0 }}>{catalog.profile.name}</h2>
-        <p className="dim" style={{ marginBottom: 0 }}>{catalog.profile.description}</p>
-        <p className="faint" style={{ marginTop: "0.2rem" }}>{catalog.profile.category} · profile v{catalog.profile.version}</p>
-      </WizardHeader>
+      <ProfileHeader profile={catalog.profile} onLeave={onLeave} />
       {error && <Banner>{error}</Banner>}
 
       <div className="grid two">
@@ -187,16 +165,9 @@ export default function OpenShiftWizard({ onLeave }: { onLeave: () => void }) {
         </Card>
 
         <Card title="5. Validate">
-          {resolved && !resolved.ok && <Banner>{resolved.error}</Banner>}
-          {recipe?.warnings.map((warning) => <Banner key={warning} kind="warn">{warning}</Banner>)}
-          {recipe && (
-            <dl className="kv">
-              <dt>Downloads</dt><dd>{recipe.tools.filter((t) => t.enabled && t.kind === "download").map((t) => `${t.label} ${t.version}`).join(", ")}</dd>
-              <dt>Packages</dt><dd>{recipe.packages.length} from the base's repositories, all updated at build time</dd>
-              <dt>Size</dt><dd>about {recipe.estimated_size_gb} GB unpacked</dd>
-              <dt>Clusters</dt><dd>OpenShift {recipe.compatibility.supported_clusters.join(", ")} (best: {recipe.compatibility.recommended_cluster})</dd>
-            </dl>
-          )}
+          <RecipeSummary resolved={resolved}>
+            {recipe && <><dt>Clusters</dt><dd>OpenShift {recipe.compatibility.supported_clusters.join(", ")} (best: {recipe.compatibility.recommended_cluster})</dd></>}
+          </RecipeSummary>
           <h4>After the build</h4>
           <CodeBlock code={`podman load -i ${archive}\npodman tag ${imageRef} ${alias}\n\ndistrobox create --name openshift-admin --image ${alias}\ndistrobox enter openshift-admin`} />
         </Card>

@@ -1,7 +1,7 @@
-import { ReactNode, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api";
-import { Field } from "./ui";
+import { Banner, Field } from "./ui";
 
 /** Name, repository, tag and description of the image a wizard builds, with what follows from them. */
 export function useImageNames(initial: { name?: string; repository?: string; description?: string } = {}) {
@@ -56,6 +56,36 @@ export function useBuildFlow() {
   return { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild };
 }
 
+/** Loads a wizard's catalog, starts the request from it and resolves the request again `delay` ms after each change. */
+export function useCatalogRequest<C, R, S>(
+  load: () => Promise<C>, first: (catalog: C) => R, resolve: (request: R) => Promise<S>,
+  flow: { setError: (message: string) => void; setContainerfile: (text: string) => void }, delay = 250,
+) {
+  const [catalog, setCatalog] = useState<C | null>(null);
+  const [request, setRequest] = useState<R | null>(null);
+  const [resolved, setResolved] = useState<S | null>(null);
+
+  useEffect(() => {
+    load().then((value) => {
+      setCatalog(value);
+      setRequest(first(value));
+    }, (exc: Error) => flow.setError(exc.message));
+  }, []);
+
+  useEffect(() => {
+    if (!request) return;
+    let cancelled = false;
+    flow.setContainerfile("");
+    const timer = setTimeout(() => {
+      resolve(request).then((value) => !cancelled && setResolved(value),
+        (exc: Error) => !cancelled && flow.setError(exc.message));
+    }, delay);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [request]);
+
+  return { catalog, request, setRequest, resolved };
+}
+
 export const INVALID_IMAGE = "Use a lowercase name, a valid repository path and a version tag such as 1.0.0.";
 
 /** Title row of a category wizard: its own heading on the left, the way back on the right. */
@@ -66,6 +96,44 @@ export function WizardHeader({ onLeave, children }: { onLeave: () => void; child
       <span className="spacer" />
       <button onClick={onLeave}>Back to general images</button>
     </div>
+  );
+}
+
+/** Header of the profile-driven toolkit wizards (OpenShift, opencode). */
+export function ProfileHeader({ profile, onLeave }: {
+  profile: { name: string; version: number; category: string; description: string }; onLeave: () => void;
+}) {
+  return (
+    <WizardHeader onLeave={onLeave}>
+      <h2 style={{ margin: 0 }}>{profile.name}</h2>
+      <p className="dim" style={{ marginBottom: 0 }}>{profile.description}</p>
+      <p className="faint" style={{ marginTop: "0.2rem" }}>{profile.category} · profile v{profile.version}</p>
+    </WizardHeader>
+  );
+}
+
+/** Errors, warnings and the download/package/size summary of a toolkit recipe; `children` adds rows. */
+export function RecipeSummary({ resolved, children }: {
+  resolved: { ok: boolean; error?: string; recipe?: {
+    warnings: string[]; packages: string[]; estimated_size_gb: number;
+    tools: { label: string; version: string; enabled: boolean; kind: string }[];
+  } } | null;
+  children?: ReactNode;
+}) {
+  const recipe = resolved?.ok ? resolved.recipe : undefined;
+  return (
+    <>
+      {resolved && !resolved.ok && <Banner>{resolved.error}</Banner>}
+      {recipe?.warnings.map((warning) => <Banner key={warning} kind="warn">{warning}</Banner>)}
+      {recipe && (
+        <dl className="kv">
+          <dt>Downloads</dt><dd>{recipe.tools.filter((t) => t.enabled && t.kind === "download").map((t) => `${t.label} ${t.version}`).join(", ")}</dd>
+          <dt>Packages</dt><dd>{recipe.packages.length} from the base's repositories, all updated at build time</dd>
+          <dt>Size</dt><dd>about {recipe.estimated_size_gb} GB unpacked</dd>
+          {children}
+        </dl>
+      )}
+    </>
   );
 }
 

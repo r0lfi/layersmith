@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import {
-  api, StackCatalog, StackModelRequest, StackRequest, StackResolve, StackRole, StackRoute,
+  api, StackModelRequest, StackRequest, StackRole, StackRoute,
 } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock } from "../components/Training";
-import { useBuildFlow } from "../components/ImageWizard";
+import { useBuildFlow, useCatalogRequest } from "../components/ImageWizard";
 
 const STEPS = ["Hardware and runtime", "Models", "Roles and routing", "Optional components", "Review", "Build"];
 const ROLES: StackRole[] = ["general", "coding", "reasoning", "math", "fast"];
@@ -17,32 +17,14 @@ const lines = (text: string) => text.split("\n").map((line) => line.trim()).filt
 const numberOr = (value: string, fallback: number | null) => (value.trim() === "" ? fallback : Number(value));
 
 export default function LlmStackWizard({ onLeave }: { onLeave: () => void }) {
-  const [catalog, setCatalog] = useState<StackCatalog | null>(null);
-  const [request, setRequest] = useState<StackRequest | null>(null);
-  const [resolved, setResolved] = useState<StackResolve | null>(null);
   const [step, setStep] = useState(0);
-  const { containerfile, setContainerfile, error, setError, busy, previewSpec, startBuild } = useBuildFlow();
+  const flow = useBuildFlow();
+  const { containerfile, error, busy, previewSpec, startBuild } = flow;
   const [tag, setTag] = useState("1.0.0");
   const [showConfig, setShowConfig] = useState(false);
   const [facts, setFacts] = useState<Record<number, string>>({});
-
-  useEffect(() => {
-    api.stackCatalog().then((value) => {
-      setCatalog(value);
-      setRequest(structuredClone(value.defaults.h200 ?? Object.values(value.defaults)[0]));
-    }, (exc: Error) => setError(exc.message));
-  }, []);
-
-  useEffect(() => {
-    if (!request) return;
-    let cancelled = false;
-    setContainerfile("");
-    const timer = setTimeout(() => {
-      api.stackResolve(request).then((value) => !cancelled && setResolved(value),
-        (exc: Error) => !cancelled && setError(exc.message));
-    }, 300);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [request]);
+  const { catalog, request, setRequest, resolved } = useCatalogRequest(api.stackCatalog,
+    (value): StackRequest => structuredClone(value.defaults.h200 ?? Object.values(value.defaults)[0]), api.stackResolve, flow, 300);
 
   if (!catalog || !request) return error ? <Banner>{error}</Banner> : <p className="dim">Loading the AI POC…</p>;
 
