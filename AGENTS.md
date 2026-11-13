@@ -29,8 +29,9 @@ secure. CONTRIBUTING.md "What the code expects" also applies.
   imports in the area you touch; reuse existing helpers before adding one.
 - Dependencies: add one only when it clearly beats a few lines of own code;
   prefer mature, maintained libraries; never replace a proven security
-  library with own code. Today's runtime set is the budget: fastapi, uvicorn,
-  sqlalchemy, python-multipart, jinja2 (client: httpx, textual).
+  library with own code. Today's runtime set is the budget: fastapi, uvicorn
+  (plain, with websockets), sqlalchemy, python-multipart, jinja2 (client:
+  httpx, textual).
 - Languages: Python (backend, client, in-image checks), TypeScript/React
   (GUI), Bash (simple Linux automation and generated host scripts). Rust only
   where it gives a measured gain Python cannot (performance, memory safety,
