@@ -28,6 +28,7 @@ from layersmith.core.spec import export_filename
 from sqlalchemy import select
 
 from layersmith.models import ACTIVE_STATES, Build, Project, utcnow
+from layersmith.services.worker import JobQueue
 
 MAX_LOG_BYTES = 32 * 1024 * 1024
 
@@ -271,8 +272,9 @@ class BuildService:
         self.backend = backend
         self.settings = settings or config.settings()
         self.logs = log_bus or LogBus()
-        self._queue: queue.Queue[str] = queue.Queue()
-        self._worker: threading.Thread | None = None
+        # self.run is looked up per job, so a test can replace it on the instance.
+        self.jobs = JobQueue("layersmith-builder", lambda build_id: self.run(build_id),
+                             lambda build_id, exc: self._fail(build_id, f"Build worker error: {exc}"))
         #: Called with a build id once an image is ready. The application
         #: wires scanning in here; the build pipeline knows nothing about it.
         self.on_built = None
@@ -283,24 +285,8 @@ class BuildService:
 
     # ------------------------------------------------------------- queue
 
-    def start(self) -> None:
-        if self._worker is None or not self._worker.is_alive():
-            self._worker = threading.Thread(target=self._loop, name="layersmith-builder", daemon=True)
-            self._worker.start()
-
     def enqueue(self, build_id: str) -> None:
-        self._queue.put(build_id)
-        self.start()
-
-    def _loop(self) -> None:
-        while True:
-            build_id = self._queue.get()
-            try:
-                self.run(build_id)
-            except Exception as exc:  # a crash here must not kill the worker
-                self._fail(build_id, f"Build worker error: {exc}")
-            finally:
-                self._queue.task_done()
+        self.jobs.put(build_id)
 
     # ------------------------------------------------------------ helpers
 

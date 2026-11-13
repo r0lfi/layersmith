@@ -138,11 +138,11 @@ def test_queue_survives_a_build_that_raises(env):  # noqa: F811
     """One broken build must not take the worker thread down with it."""
     service = env["service"]
     service.run = lambda build_id: (_ for _ in ()).throw(RuntimeError("boom"))
-    service.start()
+    service.jobs.start()
     good = make_build(env)
     service.enqueue(good)
-    service._queue.join()
-    assert service._worker.is_alive()
+    service.jobs.join()
+    assert service.jobs.alive()
 
 
 # ------------------------------------------------------- storage settings
@@ -210,3 +210,39 @@ def test_an_explicit_path_still_wins(tmp_path):
     settings = config.reset_for_tests(data_dir=tmp_path, image_dir=tmp_path / "elsewhere")
     assert settings.image_dir == tmp_path / "elsewhere"
     assert settings.scan_dir == tmp_path / "scans"
+
+
+def test_job_queue_runs_one_job_at_a_time_when_enqueued_concurrently():
+    """Requests enqueueing at the same moment must not start a second worker."""
+    import time
+
+    from layersmith.services.worker import JobQueue
+
+    running, peak, failed = [], [0], []
+    lock = threading.Lock()
+
+    def run(job_id):
+        with lock:
+            running.append(job_id)
+            peak[0] = max(peak[0], len(running))
+        time.sleep(0.005)
+        with lock:
+            running.remove(job_id)
+        if job_id == "3":
+            raise RuntimeError("boom")
+
+    jobs = JobQueue("test-jobs", run, lambda job_id, exc: failed.append((job_id, str(exc))))
+    barrier = threading.Barrier(16)
+
+    def put(index):
+        barrier.wait()
+        jobs.put(str(index))
+
+    threads = [threading.Thread(target=put, args=(index,)) for index in range(16)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    jobs.join()
+    assert peak[0] == 1
+    assert failed == [("3", "boom")] and jobs.alive()

@@ -23,9 +23,7 @@ Concurrent scans never share a temporary file: each gets its own name.
 """
 
 import json
-import queue
 import shutil
-import threading
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -39,6 +37,7 @@ from layersmith.models import SCAN_ACTIVE_STATES, Build, Scan, ScanFinding, utcn
 from layersmith.scanners import base as scanner_base
 from layersmith.scanners.base import ScannerError, ScannerUnavailable
 from layersmith.services.builds import readable_artifact, sha256_file
+from layersmith.services.worker import JobQueue
 
 EXISTING_EXPORT = "existing_export"
 TEMPORARY_EXPORT = "temporary_export"
@@ -64,31 +63,15 @@ class ScanService:
         self.scanner = scanner
         self.settings = settings or config.settings()
         self.logs = log_bus
-        self._queue: queue.Queue[str] = queue.Queue()
-        self._worker: threading.Thread | None = None
+        self.jobs = JobQueue("layersmith-scanner", lambda scan_id: self.run(scan_id),
+                             lambda scan_id, exc: self._fail(scan_id, f"Scan worker error: {exc}"))
 
     # -------------------------------------------------------------- queue
-
-    def start(self) -> None:
-        if self._worker is None or not self._worker.is_alive():
-            self._worker = threading.Thread(target=self._loop, name="layersmith-scanner", daemon=True)
-            self._worker.start()
 
     def enqueue(self, scan_id: str) -> None:
         """Queue a scan. Scans run on their own worker: a slow scan of one
         image must not hold up the next build."""
-        self._queue.put(scan_id)
-        self.start()
-
-    def _loop(self) -> None:
-        while True:
-            scan_id = self._queue.get()
-            try:
-                self.run(scan_id)
-            except Exception as exc:  # a crash here must not kill the worker
-                self._fail(scan_id, f"Scan worker error: {exc}")
-            finally:
-                self._queue.task_done()
+        self.jobs.put(scan_id)
 
     def after_build(self, build_id: str) -> None:
         """Called when a build finishes. Quiet when scanning is off or

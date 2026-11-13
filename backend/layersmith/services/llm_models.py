@@ -17,7 +17,6 @@ token) is refused with a message saying so.
 
 import hashlib
 import json
-import queue
 import shutil
 import threading
 import time
@@ -32,6 +31,7 @@ from layersmith import config
 from layersmith.llm import catalog
 from layersmith.models import LlmModel, utcnow
 from layersmith.services import splitting, vtar
+from layersmith.services.worker import JobQueue
 
 ACTIVE = ("queued", "downloading", "verifying")
 #: Space kept free beyond the model itself, so a download never fills the
@@ -78,8 +78,9 @@ class ModelService:
         self.session_factory = session_factory
         self.settings = settings or config.settings()
         self.opener = opener or urllib.request.build_opener()
-        self._queue: queue.Queue[str] = queue.Queue()
-        self._worker: threading.Thread | None = None
+        self.jobs = JobQueue("layersmith-models", lambda model_id: self.run(model_id),
+                             lambda model_id, exc: self._set(model_id, status="failed",
+                                                             error=f"Download worker error: {exc}"[:2000]))
         self._lock = threading.Lock()
         self._cancel: set[str] = set()
         #: Bytes written so far per downloading model; the database is only
@@ -187,11 +188,7 @@ class ModelService:
     # --------------------------------------------------------------- queue
 
     def enqueue(self, model_id: str) -> None:
-        self._queue.put(model_id)
-        with self._lock:
-            if self._worker is None or not self._worker.is_alive():
-                self._worker = threading.Thread(target=self._loop, name="layersmith-models", daemon=True)
-                self._worker.start()
+        self.jobs.put(model_id)
 
     def recover(self) -> None:
         """Resume downloads a stop or restart interrupted."""
@@ -204,16 +201,6 @@ class ModelService:
             ids = [model.id for model in pending]
         for model_id in ids:
             self.enqueue(model_id)
-
-    def _loop(self) -> None:
-        while True:
-            model_id = self._queue.get()
-            try:
-                self.run(model_id)
-            except Exception as exc:  # never let one model stop the worker
-                self._set(model_id, status="failed", error=f"Download worker error: {exc}"[:2000])
-            finally:
-                self._queue.task_done()
 
     def _set(self, model_id: str, **fields) -> None:
         with self.session_factory() as session:

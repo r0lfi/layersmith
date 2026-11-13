@@ -340,7 +340,7 @@ def test_rescanning_keeps_the_earlier_scan(env):
 def test_a_finished_build_is_scanned_automatically(env):
     env["settings"].scan_after_build = True
     env["service"].after_build(env["build_id"])
-    env["service"]._queue.join()
+    env["service"].jobs.join()
     with env["session_factory"]() as session:
         scan = session.query(Scan).filter_by(build_id=env["build_id"]).one()
         assert scan.reason == "build"
