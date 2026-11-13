@@ -889,9 +889,8 @@ class ConnectionView(View):
             self.app.error(ClientError(str(exc)))
             return None
         cfg = self.app.cfg
-        new = client_config.ClientConfig(**{**cfg.__dict__, "server": server,
-                                            "sources": {**cfg.sources, "server": "this session"}})
-        return new
+        return client_config.ClientConfig(**{**cfg.__dict__, "server": server,
+                                             "sources": {**cfg.sources, "server": "this session"}})
 
     @on(Button.Pressed, "#connect")
     @on(Input.Submitted, "#server-url")

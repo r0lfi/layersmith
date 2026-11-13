@@ -52,6 +52,20 @@ function ModelFiles({ model }: { model: LlmModel }) {
   );
 }
 
+/** Parameters, precision, download size and GPU count of a catalog model, as a table cell. */
+export function ModelSizeCell({ entry }: { entry: CatalogModel }) {
+  return (
+    <td data-label="Size">
+      <div>
+        <span>{entry.params} · {entry.precision}</span>
+        <div className="faint" style={{ whiteSpace: "nowrap" }}>
+          {entry.size_gb.toFixed(1)} GB · {entry.gpus} GPU{entry.gpus > 1 ? "s" : ""}
+        </div>
+      </div>
+    </td>
+  );
+}
+
 export function FileTable({ files }: { files: DownloadFile[] }) {
   return (
     <table className="table">
@@ -222,14 +236,7 @@ export default function Models() {
                               <div className="faint" style={{ fontSize: "0.8rem" }}>{entry.why}</div>
                             </div>
                           </td>
-                          <td data-label="Size">
-                            <div>
-                              <span>{entry.params} · {entry.precision}</span>
-                              <div className="faint" style={{ whiteSpace: "nowrap" }}>
-                                {entry.size_gb.toFixed(1)} GB · {entry.gpus} GPU{entry.gpus > 1 ? "s" : ""}
-                              </div>
-                            </div>
-                          </td>
+                          <ModelSizeCell entry={entry} />
                           <td data-label="License" className="faint mono">{entry.license}</td>
                           <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
                             {entry.local ? (

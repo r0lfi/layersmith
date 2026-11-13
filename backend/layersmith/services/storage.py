@@ -71,9 +71,8 @@ def save(session, settings: config.Settings, requested: dict) -> dict:
             raise StorageError(f"{field} is set by {config.MOVABLE_PATHS[field]} and cannot be changed here")
         path = validate(field, value)
         # Remember where archives already written can still be found.
-        if field == "image_dir" and str(settings.image_dir) != str(path):
-            if str(settings.image_dir) not in previous:
-                previous.append(str(settings.image_dir))
+        if field == "image_dir" and str(settings.image_dir) not in (str(path), *previous):
+            previous.append(str(settings.image_dir))
         stored[field] = str(path)
 
     stored["previous_image_dirs"] = previous[-10:]

@@ -112,7 +112,7 @@ def write_image_context(context: Path) -> list[str]:
 def model_env(model: dict) -> dict:
     """LLMSTACK_* settings llmstack-serve turns into `vllm serve` arguments."""
     path = f"/models/{model['folder'] or model['alias']}"
-    env = {
+    return {
         "LLMSTACK_MODEL": path,
         "LLMSTACK_SERVED_MODEL_NAME": model["alias"],
         "LLMSTACK_PORT": str(P["vllm"]),
@@ -129,7 +129,6 @@ def model_env(model: dict) -> dict:
         "LLMSTACK_ENABLE_PREFIX_CACHING": "1" if model["enable_prefix_caching"] else "0",
         "LLMSTACK_TRUST_REMOTE_CODE": "1" if model["trust_remote_code"] else "0",
     }
-    return env
 
 
 def model_env_file(model: dict, recipe: dict) -> str:

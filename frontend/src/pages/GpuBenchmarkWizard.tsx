@@ -5,6 +5,7 @@ import {
   ModelCatalog,
 } from "../api";
 import { Banner, Card, Field } from "../components/ui";
+import { ModelSizeCell } from "./Models";
 import { BuildActions, INVALID_IMAGE, NameFields, useBuildFlow, useImageNames, WizardHeader } from "../components/ImageWizard";
 
 const TEMPLATE = "NVIDIA GPU & LLM Benchmark";
@@ -219,14 +220,7 @@ export default function GpuBenchmarkWizard({ onLeave }: { onLeave: () => void })
                           </span>
                         </label>
                       </td>
-                      <td data-label="Size">
-                        <div>
-                          <span>{entry.params} · {entry.precision}</span>
-                          <div className="faint" style={{ whiteSpace: "nowrap" }}>
-                            {entry.size_gb.toFixed(1)} GB · {entry.gpus} GPU{entry.gpus > 1 ? "s" : ""}
-                          </div>
-                        </div>
-                      </td>
+                      <ModelSizeCell entry={entry} />
                       <td data-label="Status" className="faint" style={{ whiteSpace: "nowrap" }}>
                         {entry.local ? (entry.local.status === "ready" ? "downloaded" : entry.local.status) : ""}
                       </td>

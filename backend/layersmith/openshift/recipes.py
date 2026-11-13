@@ -49,10 +49,7 @@ def el_base(request: dict, error: type[Exception] = OpenShiftError) -> dict:
 
 
 def _version(tool_id: str, tool: dict, requested: dict, ocp_version: str) -> str:
-    if tool.get("follows_ocp"):
-        default = ocp_version
-    else:
-        default = tool["default_version"]
+    default = ocp_version if tool.get("follows_ocp") else tool["default_version"]
     version = str(requested.get(tool_id) or default)
     if tool_id == "oc" and version != ocp_version:
         raise OpenShiftError("oc and kubectl always come from the OpenShift client version chosen above")

@@ -215,7 +215,7 @@ class Policy:
 
     def rewrite_url(self, url: str) -> str:
         for _kind, upstream, internal in self.mirrors():
-            if url == upstream or url.startswith(upstream + "/") or url.startswith(upstream + "?"):
+            if url == upstream or url.startswith((upstream + "/", upstream + "?")):
                 return internal + url[len(upstream):]
         return url
 

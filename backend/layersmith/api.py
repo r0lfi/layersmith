@@ -343,71 +343,52 @@ def _aiml_detail(build: Build, backend: str = "podman") -> dict | None:
     }
 
 
-def _openshift_detail(build: Build, backend: str = "podman") -> dict | None:
-    """Recipe, check results, installed versions, commands and downloads of an OpenShift Admin Toolkit build."""
+def _toolkit_detail(build: Build, backend: str, recipe_of, error: type[Exception], summarise, kind: str,
+                    files: list[str]) -> tuple[dict | None, str, str]:
+    """What the OpenShift and opencode build pages share: checks, installed tools, archive and downloads.
+
+    Returns the detail (None when this is not such a build), the image and the archive."""
     try:
-        recipe = openshift_recipe(build.spec)
-    except openshift_catalog.OpenShiftError as exc:  # a saved request this version no longer offers
-        return {"error": str(exc)}
+        recipe = recipe_of(build.spec)
+    except error as exc:  # a saved request this version no longer offers
+        return {"error": str(exc)}, "", ""
     if recipe is None:
-        return None
-    image = build.image_ref or "IMAGE"
+        return None, "", ""
     archive = _archive_name(build)
-    tests = openshift_checks.summarise(build.status, build.checks)
-    base = f"/api/builds/{build.id}"
+    tests = summarise(build.status, build.checks)
     downloads = []
     if build.status == "ready" and _downloadable(build.export_path):
-        downloads = [
-            *_export_downloads(build, archive),
-            {"name": openshift_host.INSTALLER, "kind": "script",
-             "url": f"{base}/openshift/files/{openshift_host.INSTALLER}"},
-            {"name": f"{openshift_docs.CONTAINER}.ini", "kind": "script",
-             "url": f"{base}/openshift/files/{openshift_docs.CONTAINER}.ini"},
-            {"name": "README.md", "kind": "script", "url": f"{base}/openshift/files/README.md"},
-        ]
-    return {
-        "recipe": recipe,
-        "tests": tests["rows"],
-        "tools_installed": tests["tools"],
-        "archive": archive,
-        "archive_format": _archive_format(backend),
-        "commands": openshift_docs.commands(recipe, image, archive),
-        "distrobox_ini": openshift_docs.distrobox_ini(recipe, image),
-        "downloads": downloads,
-    }
+        downloads = [*_export_downloads(build, archive),
+                     *({"name": name, "kind": "script", "url": f"/api/builds/{build.id}/{kind}/files/{name}"}
+                       for name in files)]
+    return {"recipe": recipe, "tests": tests["rows"], "tools_installed": tests["tools"], "archive": archive,
+            "archive_format": _archive_format(backend), "downloads": downloads}, build.image_ref or "IMAGE", archive
+
+
+def _openshift_detail(build: Build, backend: str = "podman") -> dict | None:
+    """Recipe, check results, installed versions, commands and downloads of an OpenShift Admin Toolkit build."""
+    detail, image, archive = _toolkit_detail(
+        build, backend, openshift_recipe, openshift_catalog.OpenShiftError, openshift_checks.summarise, "openshift",
+        [openshift_host.INSTALLER, f"{openshift_docs.CONTAINER}.ini", "README.md"])
+    if detail is None or "error" in detail:
+        return detail
+    recipe = detail["recipe"]
+    return {**detail, "commands": openshift_docs.commands(recipe, image, archive),
+            "distrobox_ini": openshift_docs.distrobox_ini(recipe, image)}
 
 
 def _opencode_detail(build: Build, backend: str = "podman") -> dict | None:
     """Recipe, check results, installed versions, host commands and downloads of an opencode build."""
-    try:
-        recipe = opencode_recipe(build.spec)
-    except opencode_catalog.OpencodeError as exc:  # a saved request this version no longer offers
-        return {"error": str(exc)}
-    if recipe is None:
-        return None
-    image = build.image_ref or "IMAGE"
-    archive = _archive_name(build)
-    tests = opencode_checks.summarise(build.status, build.checks)
-    base = f"/api/builds/{build.id}"
-    downloads = []
-    if build.status == "ready" and _downloadable(build.export_path):
-        downloads = [
-            *_export_downloads(build, archive),
-            {"name": opencode_docs.INSTALLER, "kind": "script", "url": f"{base}/opencode/files/{opencode_docs.INSTALLER}"},
-            {"name": "README.md", "kind": "script", "url": f"{base}/opencode/files/README.md"},
-            {"name": "opencode.json", "kind": "script", "url": f"{base}/opencode/files/opencode.json"},
-        ]
-    return {
-        "recipe": recipe,
-        "tests": tests["rows"],
-        "tools_installed": tests["tools"],
-        "archive": archive,
-        "archive_format": _archive_format(backend),
-        "commands": opencode_docs.commands(recipe, image, archive),
-        "site_config": (opencode_render.ASSET_DIR / "etc" / "opencode.json").read_text(encoding="utf-8"),
-        "downloads": downloads,
-    }
+    detail, image, archive = _toolkit_detail(
+        build, backend, opencode_recipe, opencode_catalog.OpencodeError, opencode_checks.summarise, "opencode",
+        [opencode_docs.INSTALLER, "README.md", "opencode.json"])
+    if detail is None or "error" in detail:
+        return detail
+    return {**detail, "commands": opencode_docs.commands(detail["recipe"], image, archive),
+            "site_config": OPENCODE_SITE_CONFIG.read_text(encoding="utf-8")}
 
+
+OPENCODE_SITE_CONFIG = opencode_render.ASSET_DIR / "etc" / "opencode.json"
 
 OPENCODE_FILES = {"README.md": "text/markdown", opencode_docs.INSTALLER: "text/x-shellscript",
                   "opencode.json": "application/json", "versions.json": "application/json",
@@ -1029,8 +1010,7 @@ def airgap_selfcheck(state=Depends(get_state)):
     """What LayerSmith can check about itself: its policy, its own egress, its downloads and scanner."""
     from layersmith.airgap import selfcheck
 
-    return selfcheck.run(airgap_policy.current(), config.settings(), state["model_service"]
-                         if "model_service" in state else None)
+    return selfcheck.run(airgap_policy.current(), config.settings(), state.get("model_service"))
 
 
 def _stack_meta_for(build) -> tuple[str | None, list[str]]:
@@ -1194,15 +1174,22 @@ def aiml_lint_view(payload: AimlLintIn):
     return aiml_lint.lint(payload.containerfile)
 
 
-def _aiml_build(session, build_id: str) -> tuple[Build, dict]:
+def _category_build(session, build_id: str, recipe_of, error: type[Exception], missing: tuple[int, str]
+                    ) -> tuple[Build, dict]:
+    """The build and its recipe; 409 when the saved request no longer resolves, `missing` when it has none."""
     build = _load_build(session, build_id)
     try:
-        recipe = aiml_recipe(build.spec)
-    except aiml_catalog.AimlError as exc:
+        recipe = recipe_of(build.spec)
+    except error as exc:
         raise HTTPException(409, str(exc))
     if recipe is None:
-        raise HTTPException(409, "This is not an AI/ML/GPU build")
+        raise HTTPException(*missing)
     return build, recipe
+
+
+def _aiml_build(session, build_id: str) -> tuple[Build, dict]:
+    return _category_build(session, build_id, aiml_recipe, aiml_catalog.AimlError,
+                           (409, "This is not an AI/ML/GPU build"))
 
 
 @router.post("/builds/{build_id}/aiml/slurm")
@@ -1321,14 +1308,19 @@ def openshift_catalog_view():
 @router.post("/openshift/resolve")
 def openshift_resolve(payload: OpenShiftResolveIn):
     """Validate a toolkit request. An invalid choice is an answer here, not an error."""
+    return _toolkit_resolve(payload.openshift, openshift_recipes, openshift_catalog.OpenShiftError, openshift_docs,
+                            "openshift-admin-1.0.0.tar")
+
+
+def _toolkit_resolve(request: dict, recipes, error: type[Exception], docs, archive: str) -> dict:
+    """Resolve answer of the OpenShift and opencode wizards: the recipe, default names and commands."""
     try:
-        recipe = openshift_recipes.resolve(payload.openshift)
-    except openshift_catalog.OpenShiftError as exc:
+        recipe = recipes.resolve(request)
+    except error as exc:
         return {"ok": False, "error": str(exc)}
-    names = openshift_recipes.default_names(recipe)
-    image = f"{names['repository']}:{names['tag']}"
+    names = recipes.default_names(recipe)
     return {"ok": True, "recipe": recipe, "names": names,
-            "commands": openshift_docs.commands(recipe, image, "openshift-admin-1.0.0.tar")}
+            "commands": docs.commands(recipe, f"{names['repository']}:{names['tag']}", archive)}
 
 
 @router.get("/builds/{build_id}/openshift/files/{name}")
@@ -1336,13 +1328,8 @@ def openshift_file(build_id: str, name: str, state=Depends(get_state)):
     if name not in OPENSHIFT_FILES:
         raise HTTPException(404, "Unknown file")
     with state["session_factory"]() as session:
-        build = _load_build(session, build_id)
-        try:
-            recipe = openshift_recipe(build.spec)
-        except openshift_catalog.OpenShiftError as exc:
-            raise HTTPException(409, str(exc))
-        if recipe is None:
-            raise HTTPException(404, "Not an OpenShift Admin Toolkit build")
+        build, recipe = _category_build(session, build_id, openshift_recipe, openshift_catalog.OpenShiftError,
+                                        (404, "Not an OpenShift Admin Toolkit build"))
         image = build.image_ref or "IMAGE"
         if name == "README.md":
             body = openshift_docs.markdown(recipe, image, _archive_name(build))
@@ -1375,14 +1362,8 @@ def opencode_catalog_view():
 @router.post("/opencode/resolve")
 def opencode_resolve(payload: OpencodeResolveIn):
     """Validate an opencode request. An invalid choice is an answer here, not an error."""
-    try:
-        recipe = opencode_recipes.resolve(payload.opencode)
-    except opencode_catalog.OpencodeError as exc:
-        return {"ok": False, "error": str(exc)}
-    names = opencode_recipes.default_names(recipe)
-    image = f"{names['repository']}:{names['tag']}"
-    return {"ok": True, "recipe": recipe, "names": names,
-            "commands": opencode_docs.commands(recipe, image, "opencode-1.0.0.tar")}
+    return _toolkit_resolve(payload.opencode, opencode_recipes, opencode_catalog.OpencodeError, opencode_docs,
+                            "opencode-1.0.0.tar")
 
 
 @router.get("/builds/{build_id}/opencode/files/{name}")
@@ -1390,13 +1371,8 @@ def opencode_file(build_id: str, name: str, state=Depends(get_state)):
     if name not in OPENCODE_FILES:
         raise HTTPException(404, "Unknown file")
     with state["session_factory"]() as session:
-        build = _load_build(session, build_id)
-        try:
-            recipe = opencode_recipe(build.spec)
-        except opencode_catalog.OpencodeError as exc:
-            raise HTTPException(409, str(exc))
-        if recipe is None:
-            raise HTTPException(404, "Not an opencode Shared Terminal build")
+        build, recipe = _category_build(session, build_id, opencode_recipe, opencode_catalog.OpencodeError,
+                                        (404, "Not an opencode Shared Terminal build"))
         image = build.image_ref or "IMAGE"
         archive = _archive_name(build)
         if name == "README.md":
@@ -1404,7 +1380,7 @@ def opencode_file(build_id: str, name: str, state=Depends(get_state)):
         elif name == opencode_docs.INSTALLER:
             body = opencode_render.install_script(image, archive)
         elif name == "opencode.json":
-            body = (opencode_render.ASSET_DIR / "etc" / "opencode.json").read_text(encoding="utf-8")
+            body = OPENCODE_SITE_CONFIG.read_text(encoding="utf-8")
         else:
             body = _check_file(build, name)
         return Response(body, media_type=OPENCODE_FILES[name],
