@@ -16,9 +16,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from layersmith_client import __version__
-from layersmith_client.api import (
-    ApiClient, ClientError, FileProblem, JobFailed, NotFound, Rejected, Unreachable, Unsupported,
-)
+from layersmith_client.api import ApiClient, ClientError, FileProblem, NotFound, Rejected, Unreachable
 from layersmith_client.config import ClientConfig
 from layersmith_client.text import BUILD_FINISHED, SCAN_ACTIVE, clean
 
@@ -298,11 +296,6 @@ def wait_for_build(client: ApiClient, build_id: str, *, on_status: Callable[[str
         sleep(poll)
 
 
-def raise_for_build(build: dict) -> None:
-    if build.get("status") != "ready":
-        raise JobFailed(f"Build #{build.get('number')} {build.get('status')}: "
-                        f"{clean(build.get('error') or 'no reason recorded')}")
-
 
 # --------------------------------------------------------------- scans
 
@@ -434,8 +427,3 @@ def doctor(cfg: ClientConfig, client_factory: Callable[[], ApiClient]) -> list[d
         rows.append({"scope": "server", "check": "Scanner", "status": status, "detail": detail})
     return rows
 
-
-def require_feature(client: ApiClient, feature: str, what: str) -> None:
-    if not client.has_feature(feature):
-        raise Unsupported(f"The server does not support {what}",
-                          hint="It is older than this client; upgrade the server (see layersmith doctor).")
