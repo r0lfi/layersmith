@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams } from "react-router";
 import { api, Build, buildLogSocket, formatBytes, formatDecimalBytes, formatDuration, formatWhen } from "../api";
 import { Banner, Card, StatusPill, isActive, useLoad } from "../components/ui";
 import { SecurityPanel } from "../components/Security";

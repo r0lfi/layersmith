@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router";
 import { api, formatBytes, formatWhen } from "../api";
 import { Banner, Card, Empty, Stat, StatusPill, isActive, useLoad, usePoll } from "../components/ui";
 

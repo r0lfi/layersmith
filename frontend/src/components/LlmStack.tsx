@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link } from "react-router";
 import { api, AimlDetail, formatDecimalBytes, NetworkPolicy, StackKit } from "../api";
 import { Banner, Card, usePoll } from "./ui";
 import { FileTable } from "../pages/Models";

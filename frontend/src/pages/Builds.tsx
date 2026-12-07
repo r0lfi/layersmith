@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { api, formatBytes, formatDuration, formatWhen } from "../api";
 import { DeleteBuildButton } from "../components/DeleteBuild";
 import { Banner, Card, Empty, StatusPill, isActive, useLoad, usePoll } from "../components/ui";

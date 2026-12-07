@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router";
 import { api, Catalog, Spec } from "../api";
 import { Banner, Card, Field, useLoad } from "../components/ui";
 import { DraftNameFields, useBuildFlow } from "../components/ImageWizard";
