@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { api, formatBytes, formatDuration, TrainingCatalog, TrainingRequest, TrainingResolve } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 import { CodeBlock, ExportList, ToolCard } from "../components/Training";

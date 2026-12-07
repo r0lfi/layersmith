@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate } from "react-router";
 import { AimlCatalog, AimlRequest, AimlResolve, api, CompatRow } from "../api";
 import { Banner, Card, Field } from "../components/ui";
 
