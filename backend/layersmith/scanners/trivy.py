@@ -30,6 +30,8 @@ import json
 import re
 import shutil
 import subprocess
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -37,6 +39,11 @@ from layersmith.scanners.base import (
     DOCKER_ARCHIVE, INPUT_IMAGE_ARCHIVE, MISCONFIGURATION, SECRET, VULNERABILITY,
     DatabaseInfo, Finding, LogSink, SbomResult, ScanResult, ScannerError, ScannerUnavailable,
 )
+
+#: `trivy version` answers by argv (image, runtime, mode); see _version_payload.
+VERSION_TTL = 60
+_VERSION_CACHE: dict[tuple, tuple[float, dict]] = {}
+_VERSION_LOCK = threading.Lock()
 
 #: Pinned by default: a scanner that changes under you is a poor scanner.
 #: Override with LAYERSMITH_SCANNER_IMAGE.
@@ -234,7 +241,21 @@ class TrivyScanner:
         return True, f"trivy {version} ({self.image})"
 
     def _version_payload(self) -> dict:
-        return self._json(["version", "--format", "json"])
+        """`trivy version`, remembered for a minute.
+
+        In container mode every call starts a container (several seconds), and
+        one Settings page asks for it three times; the answer only changes when
+        the database is updated, which happens during a scan.
+        """
+        key = tuple(self._argv(["version", "--format", "json"]))
+        with _VERSION_LOCK:
+            cached = _VERSION_CACHE.get(key)
+            if cached and time.monotonic() - cached[0] < VERSION_TTL:
+                return cached[1]
+        payload = self._json(["version", "--format", "json"])
+        with _VERSION_LOCK:
+            _VERSION_CACHE[key] = (time.monotonic(), payload)
+        return payload
 
     def version(self) -> str:
         try:
@@ -279,6 +300,8 @@ class TrivyScanner:
         archive = Path(image)
         if not archive.exists():
             raise ScannerError(f"There is no archive to scan at {archive}")
+        with _VERSION_LOCK:  # a scan may update the database the version reports
+            _VERSION_CACHE.clear()
         requested = [KIND_TO_SCANNER[kind] for kind in kinds if kind in KIND_TO_SCANNER]
         if not requested:
             raise ScannerError("No scan kind was requested that Trivy supports")

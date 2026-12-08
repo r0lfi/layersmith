@@ -21,6 +21,24 @@ def scanner(**options):
     return TrivyScanner(settings)
 
 
+@pytest.fixture(autouse=True)
+def fresh_version_cache():
+    from layersmith.scanners import trivy as trivy_module
+    trivy_module._VERSION_CACHE.clear()
+    yield
+    trivy_module._VERSION_CACHE.clear()
+
+
+def test_version_is_asked_once_a_minute(monkeypatch, tmp_path):
+    config.reset_for_tests(data_dir=tmp_path)
+    calls = []
+    scanner = TrivyScanner({"mode": "binary"})
+    monkeypatch.setattr(scanner, "_json", lambda *a, **k: calls.append(a) or {"Version": "0.77.0"})
+    assert scanner.version() == "0.77.0" and scanner.version() == "0.77.0"
+    scanner.database_info()
+    assert len(calls) == 1
+
+
 @pytest.fixture
 def archive(tmp_path):
     path = tmp_path / "image.tar"
