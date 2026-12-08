@@ -3,7 +3,7 @@
 All notable changes to LayerSmith. Versions follow semantic versioning; the
 version of a build comes from its tag (docs/RELEASING.md).
 
-## 0.9.0 (unreleased: internal release candidate)
+## 0.9.0 (unreleased)
 
 Full notes: [docs/releases/0.9.0.md](docs/releases/0.9.0.md).
 
@@ -45,6 +45,10 @@ Full notes: [docs/releases/0.9.0.md](docs/releases/0.9.0.md).
   scanner was available now.
 - No horizontal scrolling on phones and tablets (Settings, AI/ML wizard).
 - npm audit: 3 vulnerabilities in the frontend toolchain (0 now).
+- Strict Air-Gap Mode: redirect targets pass the outbound guard too.
+- Settings no longer takes ~20 s with Trivy in container mode.
+- The web page is revalidated on every load (`Cache-Control: no-cache`), so
+  an upgrade shows without a hard reload.
 
 ## 0.8.6 and earlier
 
