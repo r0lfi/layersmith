@@ -359,7 +359,12 @@ export interface Project {
   base_image?: string | null;
   base_digest?: string | null;
   base_update_available: boolean;
+  base_checked_at?: string | null;
   build_count?: number;
+  /** Newest build, and the newest ready build (the image in use) with its newest scan: list only. */
+  latest_build?: BuildBrief | null;
+  image?: BuildBrief | null;
+  scan?: ScanBrief | null;
   created_at?: string;
   updated_at?: string;
   builds?: Build[];
@@ -524,7 +529,41 @@ export interface Stats {
   builds: number;
   images: number;
   storage_bytes: number;
+  airgap_bytes: number;
+  by_status: Partial<Record<BuildStatus, number>>;
+  queued: number;
+  running: number;
+  active: Build[];
+  failed: Build[];
   recent: Build[];
+  /** The newest ready build of each image: what is in use. */
+  releases: Build[];
+  security: {
+    scanned: number; unscanned: number; critical: number; high: number;
+    images: { project_id: string; name: string; build_id: string; version: string; critical: number; high: number; medium: number }[];
+  };
+  updates: { available: { project_id: string; name: string; base_image: string | null; checked_at: string | null }[];
+    checked_at: string | null; checked: number };
+  models: { count: number; bytes: number };
+  disk: { path: string; total: number; used: number; free: number } | null;
+}
+
+/** A build in short, as the project list shows it. */
+export interface BuildBrief {
+  id: string; number: number; version: string; status: BuildStatus; architecture: string;
+  image_size?: number | null; image_digest?: string | null; base_digest?: string | null;
+  finished_at?: string | null; created_at: string;
+}
+
+export interface ScanBrief {
+  id: string; state: ScanState; total: number; severity: Record<Severity, number>; sbom: boolean;
+  finished_at?: string | null;
+}
+
+export interface UpdateResult {
+  project_id: string; name: string; base_image: string; built_digest: string | null;
+  upstream_digest: string | null; update_available: boolean;
+  status: "update" | "current" | "pinned" | "error" | "unknown"; detail: string;
 }
 
 export class ApiError extends Error {}
@@ -1035,6 +1074,12 @@ export const api = {
     request<AirgapReport>(`/builds/${buildId}/airgap-report`, { method: "POST", body: JSON.stringify(report) }),
   airgapReportDelete: (buildId: string) => request<{ deleted: boolean }>(`/builds/${buildId}/airgap-report`, { method: "DELETE" }),
   stats: () => request<Stats>("/stats"),
+  checkUpdates: (projectIds: string[] = []) =>
+    request<{ results: UpdateResult[]; updates: number }>("/updates/check",
+      { method: "POST", body: JSON.stringify({ project_ids: projectIds }) }),
+  rebuildImages: (projectIds: string[]) =>
+    request<{ queued: Build[]; refused: { project_id: string; name?: string; error: string }[] }>("/updates/rebuild",
+      { method: "POST", body: JSON.stringify({ project_ids: projectIds }) }),
 
   projects: () => request<Project[]>("/projects"),
   project: (id: string) => request<Project>(`/projects/${id}`),

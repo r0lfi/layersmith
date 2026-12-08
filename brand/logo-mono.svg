@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 228 40" width="456" height="80" role="img" aria-label="LayerSmith">
+  <title>LayerSmith</title>
+  <g transform="translate(2 4)">
+  <path d="M1 6.5H31V13.5H14Z" fill="currentColor" fill-opacity="1"/>
+  <path d="M12 15.5H26V21.5H12Z" fill="currentColor" fill-opacity="0.8"/>
+  <path d="M8 23.5H30L31.5 30.5H6.5Z" fill="currentColor" fill-opacity="0.62"/>
+  <path d="M22 0 23 2.5 25.5 3.5 23 4.5 22 7 21 4.5 18.5 3.5 21 2.5Z" fill="currentColor" fill-opacity="1"/>
+  </g>
+  <text x="44" y="29" font-family="'Inter','Segoe UI',system-ui,-apple-system,'Helvetica Neue',Arial,sans-serif"
+        font-size="25" font-weight="650" letter-spacing="-0.5" fill="currentColor">Layer<tspan fill="currentColor">Smith</tspan></text>
+</svg>

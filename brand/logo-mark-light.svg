@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="64" height="64" role="img" aria-label="LayerSmith">
+  <title>LayerSmith</title>
+  <!-- Three layers of an OCI image, stacked into an anvil; the spark is the smith. -->
+  <path d="M1 6.5H31V13.5H14Z" fill="#0B7C8E"/>
+  <path d="M12 15.5H26V21.5H12Z" fill="#0A6676"/>
+  <path d="M8 23.5H30L31.5 30.5H6.5Z" fill="#07505D"/>
+  <path d="M22 0 23 2.5 25.5 3.5 23 4.5 22 7 21 4.5 18.5 3.5 21 2.5Z" fill="#D97706"/>
+</svg>

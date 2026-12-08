@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api, Catalog, Spec } from "../api";
-import { Banner, Card, Field, useLoad } from "../components/ui";
+import { Banner, Card, Field, PageHeader, useLoad } from "../components/ui";
+import { Icon, IconName } from "../components/Icons";
 import { DraftNameFields, useBuildFlow } from "../components/ImageWizard";
 import TrainingWizard from "./TrainingWizard";
 import GpuBenchmarkWizard from "./GpuBenchmarkWizard";
@@ -67,19 +68,19 @@ function buildSpec(draft: Draft, catalog: Catalog): Spec {
   };
 }
 
-const CATEGORIES = [
-  { id: "general", name: "General purpose", description: "Shells, admin, network, development and cluster tools" },
-  { id: "ai-ml", name: "AI / ML / GPU",
+const CATEGORIES: { id: string; name: string; description: string; icon: IconName }[] = [
+  { id: "general", icon: "box", name: "General purpose", description: "Shells, admin, network, development and cluster tools" },
+  { id: "ai-ml", icon: "gpu", name: "AI / ML / GPU",
     description: "NVIDIA PyTorch, CUDA, vLLM and TensorFlow images for Podman and Slurm, exported for air-gapped GPU clusters" },
-  { id: "openshift", name: "OpenShift Admin Toolkit",
+  { id: "openshift", icon: "openshift", name: "OpenShift Admin Toolkit",
     description: "oc, kubectl, Helm, k9s, OpenShift AI and GPU tools in one rootless image for Podman and Distrobox" },
-  { id: "llm-stack", name: "AI POC",
+  { id: "llm-stack", icon: "chat", name: "AI POC",
     description: "Open WebUI, vLLM Semantic Router and several vLLM models: automatic model selection on an air-gapped GPU server" },
-  { id: "opencode", name: "opencode Shared Terminal",
+  { id: "opencode", icon: "terminal", name: "opencode Shared Terminal",
     description: "The opencode coding agent in one always-running container; users just type opencode on the host" },
-  { id: "llm-training", name: "LLM Training & Fine-tuning",
+  { id: "llm-training", icon: "training", name: "LLM Training & Fine-tuning",
     description: "Ready-to-run environments for fine-tuning and training language models" },
-  { id: "gpu-benchmark", name: "NVIDIA GPU & LLM Benchmark",
+  { id: "gpu-benchmark", icon: "gpu", name: "NVIDIA GPU & LLM Benchmark",
     description: "Token speed, latency, GPU compute, memory bandwidth and multi-GPU/NCCL in one offline Podman image" },
 ];
 
@@ -94,21 +95,23 @@ export default function NewProject() {
       return next;
     });
 
+  const current = CATEGORIES.find((entry) => entry.id === category)!;
   return (
-    <>
-      <h1>Create image</h1>
-      <div className="grid cards category-row" style={{ marginTop: "1rem" }}>
+    <div className="page">
+      <PageHeader title="New image" lede={current.description} />
+      <nav className="kind-tabs" aria-label="Kind of image">
         {CATEGORIES.map((entry) => (
           <button
             key={entry.id}
-            className={`tile ${category === entry.id ? "selected" : ""}`}
+            className={`kind-tab${category === entry.id ? " on" : ""}${["ai-ml", "gpu-benchmark", "llm-training", "llm-stack"].includes(entry.id) ? " gpu" : ""}`}
+            aria-current={category === entry.id ? "page" : undefined}
             onClick={() => setCategory(entry.id)}
           >
-            <div className="tile-title">{entry.name}</div>
-            <div className="tile-sub">{entry.description}</div>
+            <Icon name={entry.icon} size={16} />{entry.name}
           </button>
         ))}
-      </div>
+      </nav>
+      <div>
       {category === "ai-ml" ? (
         <AiMlWizard onLeave={() => setCategory("general")} />
       ) : category === "openshift" ? (
@@ -124,7 +127,8 @@ export default function NewProject() {
       ) : (
         <GeneralWizard />
       )}
-    </>
+      </div>
+    </div>
   );
 }
 

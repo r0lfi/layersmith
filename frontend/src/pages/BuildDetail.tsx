@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api, Build, buildLogSocket, formatBytes, formatDecimalBytes, formatDuration, formatWhen } from "../api";
-import { Banner, Card, StatusPill, isActive, useLoad } from "../components/ui";
+import { Banner, Card, PageHeader, PageSkeleton, Split, StatusPill, isActive, useLoad } from "../components/ui";
+import { Icon } from "../components/Icons";
 import { SecurityPanel } from "../components/Security";
 import { TrainingPanel } from "../components/Training";
 import { SplitControls, SplitFiles, useSplit } from "../components/SplitArchive";
@@ -32,7 +33,7 @@ function GpuBenchmarkPanel({ build }: { build: Build }) {
   const exported = detail.export;
   const [name, tag] = splitRef(build.image_ref ?? started.image);
   return (
-    <div style={{ marginTop: "1rem" }}>
+    <div>
       <Card title="NVIDIA GPU & LLM Benchmark">
         <p className="faint" style={{ marginTop: 0 }}>{started.summary}</p>
         <div className="grid two">
@@ -95,13 +96,19 @@ function splitRef(reference: string): [string, string] {
   return index > 0 ? [reference.slice(0, index), reference.slice(index + 1)] : [reference, "latest"];
 }
 
-export default function BuildDetail() {
-  const { id = "" } = useParams();
+/** One build: identity and downloads beside its log and Containerfile, then the panels of its kind.
+ *  `id` embeds it (the Builds page shows it beside the list); otherwise the route's id is used. */
+export default function BuildDetail({ id: embeddedId }: { id?: string } = {}) {
+  const params = useParams();
+  const id = embeddedId ?? params.id ?? "";
+  const embedded = Boolean(embeddedId);
   const { data: build, error, reload, setData } = useLoad(() => api.build(id), [id]);
   const { data: settings } = useLoad(() => api.settings(), []);
   const [lines, setLines] = useState<string[]>([]);
   const [live, setLive] = useState(false);
   const [follow, setFollow] = useState(true);
+  const [wrap, setWrap] = useState(false);
+  const [tab, setTab] = useState<"log" | "containerfile" | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
@@ -111,6 +118,7 @@ export default function BuildDetail() {
   useEffect(() => {
     if (!id) return;
     setLines([]);
+    setTab(null);
     const socket = buildLogSocket(id);
     socket.onopen = () => setLive(true);
     socket.onclose = () => setLive(false);
@@ -125,14 +133,22 @@ export default function BuildDetail() {
 
   useEffect(() => {
     if (follow && logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [lines, follow]);
+  }, [lines, follow, tab]);
+
+  // Links such as /builds/<id>#security land on the panel once it has rendered.
+  useEffect(() => {
+    if (!build || embedded || !window.location.hash) return;
+    document.getElementById(window.location.hash.slice(1))?.scrollIntoView({ block: "start" });
+  }, [build?.id, embedded]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (error) return <Banner>{error}</Banner>;
-  if (!build) return <p className="dim">Loading…</p>;
+  if (!build) return <PageSkeleton />;
   const isStack = Boolean(build.aiml?.recipe?.stack);
 
   const running = isActive(build.status);
   const shown = lines.length ? lines : (build.log ?? "").split("\n");
+  // The log first while it is still being written or when the build failed; otherwise what was built.
+  const view = tab ?? (running || build.status === "failed" ? "log" : "containerfile");
 
   async function makeBundle() {
     setBusy(true);
@@ -147,19 +163,119 @@ export default function BuildDetail() {
     }
   }
 
-  return (
-    <>
-      <div className="row">
-        <div>
-          <h1>Build #{build.number}</h1>
-          <p className="dim">
-            <Link to={`/projects/${build.project_id}`}>{build.project_name ?? "project"}</Link>{" "}
-            <span className="mono">{build.version}</span>
-          </p>
+  const identity = (
+    <Card title="Image">
+      <dl className="kv">
+        <dt>Image</dt><dd className="mono">{build.image_ref ?? "-"}</dd>
+        <dt>Base</dt><dd className="mono">{build.base_image ?? "-"}</dd>
+        <dt>Base digest</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{build.base_digest ?? "-"}</dd>
+        <dt>Image digest</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{build.image_digest ?? "-"}</dd>
+        <dt>Architecture</dt><dd className="mono">{build.architecture}</dd>
+        <dt>Image size</dt><dd>{formatBytes(build.image_size)}</dd>
+        <dt>Started</dt><dd>{formatWhen(build.started_at)}{build.reason !== "build" ? ` · ${build.reason.replace("_", " ")}` : ""}</dd>
+        <dt>Duration</dt><dd>{formatDuration(build.duration_seconds)}</dd>
+        {build.export_sha256 && <><dt>Archive SHA-256</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{build.export_sha256}</dd></>}
+      </dl>
+
+      {build.status === "ready" && isStack && (
+        <p className="faint" style={{ marginTop: "1rem" }}>
+          This image is part of the <a href="#airgap-package">air-gap package</a> at the top, already split
+          into files under 1 GB, together with every other image and model of the stack.
+        </p>
+      )}
+      {build.status === "ready" && !isStack && (
+        <div className="grid two" style={{ marginTop: "1rem", gap: "1rem" }}>
+          <div id="image-archive">
+            <h3>Image archive{build.has_export ? ` · ${formatDecimalBytes(build.export_size)}` : ""}</h3>
+            <p className="faint" style={{ marginTop: "0.2rem" }}>
+              The image on its own, as <code>podman save</code> / <code>docker save</code> writes it. Load it
+              with <code>load -i</code>.
+            </p>
+            {build.has_export && (
+              <>
+                <div className="row">
+                  <a className="button" href={api.downloadUrl(build.id, "export")}>
+                    <Icon name="download" />Download TAR
+                  </a>
+                  <CopyLink url={api.downloadUrl(build.id, "export")} name={build.export_name ?? undefined} />
+                </div>
+                <SplitControls split={split} />
+              </>
+            )}
+          </div>
+          <div>
+            <h3>Air-gap bundle</h3>
+            <p className="faint" style={{ marginTop: "0.2rem" }}>
+              The image plus what an offline host needs to verify it: manifest (base, digest, packages,
+              checksums), Containerfile, <code>SHA256SUMS</code> and <code>INSTALL.txt</code>.
+            </p>
+            {build.has_airgap ? (
+              <div className="row">
+                <a className="button primary" href={api.downloadUrl(build.id, "airgap")}>
+                  <Icon name="download" />Air-gap bundle ({formatBytes(build.airgap_size)})
+                </a>
+                <CopyLink url={api.downloadUrl(build.id, "airgap")} name={build.airgap_name ?? undefined} />
+              </div>
+            ) : (
+              <button className="primary" onClick={makeBundle} disabled={busy}>
+                <Icon name="archive" />{busy ? "Bundling…" : "Create air-gap bundle"}
+              </button>
+            )}
+          </div>
         </div>
-        <span className="spacer" />
-        <StatusPill status={build.status} />
+      )}
+      {build.status === "ready" && build.has_export && !isStack && <SplitFiles buildId={build.id} split={split} />}
+      {build.packages.length > 0 && (
+        <details style={{ marginTop: "0.9rem" }}>
+          <summary>Packages ({build.packages.length})</summary>
+          <p className="mono faint" style={{ wordBreak: "break-word", fontSize: "0.76rem" }}>{build.packages.join(" ")}</p>
+        </details>
+      )}
+    </Card>
+  );
+
+  const output = (
+    <Card>
+      <div className="card-head" style={{ marginBottom: "0.5rem" }}>
+        <div className="tabs" role="tablist" style={{ border: 0, marginRight: "auto" }}>
+          <button role="tab" aria-selected={view === "log"} className={`tab${view === "log" ? " active" : ""}`} onClick={() => setTab("log")}>
+            <Icon name="terminal" size={14} />Build log
+          </button>
+          <button role="tab" aria-selected={view === "containerfile"} className={`tab${view === "containerfile" ? " active" : ""}`}
+            onClick={() => setTab("containerfile")}>
+            <Icon name="file" size={14} />Containerfile
+          </button>
+        </div>
+        {view === "log" && (
+          <div className="row" style={{ gap: "0.75rem" }}>
+            {running && <span className="faint" style={{ fontSize: "0.78rem" }} role="status">{live ? "Streaming" : "Reconnecting…"}</span>}
+            <label className="check"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} /><span>Follow</span></label>
+            <label className="check"><input type="checkbox" checked={wrap} onChange={(event) => setWrap(event.target.checked)} /><span>Wrap</span></label>
+          </div>
+        )}
       </div>
+      {view === "log" ? (
+        <div className={`log${wrap ? " wrap" : ""}`} ref={logRef} role="log" aria-live={running ? "polite" : "off"} style={{ maxHeight: "70vh" }}>
+          {shown.map((line, index) => <LogLine key={index} line={line} />)}
+        </div>
+      ) : (
+        <pre className="code" style={{ maxHeight: "70vh" }}>{build.containerfile || "-"}</pre>
+      )}
+    </Card>
+  );
+
+  return (
+    <div className="page">
+      <PageHeader
+        title={<>{build.project_name ?? "Build"} <span className="mono dim" style={{ fontWeight: 500 }}>{build.version}</span></>}
+        lede={<>Build #{build.number} of <Link to={`/projects/${build.project_id}`}>{build.project_name ?? "project"}</Link>
+          {build.project_deleted ? " (deleted image)" : ""}</>}
+        actions={<>
+          <StatusPill status={build.status} />
+          {embedded && <Link className="button small" to={`/builds/${build.id}`}>Open full page</Link>}
+          {build.status === "ready" && <a className="button small" href="#security"><Icon name="shield" size={14} />Security</a>}
+        </>}
+      />
 
       {build.error && <Banner>{build.error}</Banner>}
       {actionError && <Banner>{actionError}</Banner>}
@@ -167,93 +283,7 @@ export default function BuildDetail() {
       {isStack && <StackPackageCard buildId={build.id} />}
       {isStack && <NetworkPolicyCard buildId={build.id} />}
 
-      <div className="grid two">
-        <Card title="Image">
-          <table className="table">
-            <tbody>
-              <tr><td data-label="Image">Image</td><td className="mono">{build.image_ref ?? "-"}</td></tr>
-              <tr><td data-label="Base">Base</td><td className="mono">{build.base_image ?? "-"}</td></tr>
-              <tr>
-                <td data-label="Base digest">Base digest</td>
-                <td className="mono truncate" title={build.base_digest ?? ""}>{build.base_digest ?? "-"}</td>
-              </tr>
-              <tr>
-                <td data-label="Image digest">Image digest</td>
-                <td className="mono truncate" title={build.image_digest ?? ""}>{build.image_digest ?? "-"}</td>
-              </tr>
-              <tr><td data-label="Architecture">Architecture</td><td className="mono">{build.architecture}</td></tr>
-              <tr><td data-label="Image size">Image size</td><td>{formatBytes(build.image_size)}</td></tr>
-              <tr><td data-label="Started">Started</td><td className="dim">{formatWhen(build.started_at)}</td></tr>
-              <tr><td data-label="Duration">Duration</td><td>{formatDuration(build.duration_seconds)}</td></tr>
-            </tbody>
-          </table>
-
-          {build.status === "ready" && isStack && (
-            <p className="faint" style={{ marginTop: "1rem" }}>
-              This image is part of the <a href="#airgap-package">air-gap package</a> at the top, already split
-              into files under 1 GB, together with every other image and model of the stack.
-            </p>
-          )}
-          {build.status === "ready" && !isStack && (
-            <div className="grid two" style={{ marginTop: "1rem" }}>
-              <div id="image-archive">
-                <h3>Image archive{build.has_export ? ` – ${formatDecimalBytes(build.export_size)}` : ""}</h3>
-                <p className="faint" style={{ marginTop: "0.2rem" }}>
-                  The image on its own, as <span className="mono">podman save</span> /{" "}
-                  <span className="mono">docker save</span> writes it. Load it with{" "}
-                  <span className="mono">load -i</span> on a machine that already knows what it is getting.
-                </p>
-                {build.has_export && (
-                  <>
-                    <a className="button" href={api.downloadUrl(build.id, "export")}>
-                      Download TAR ({formatDecimalBytes(build.export_size)})
-                    </a>{" "}
-                    <CopyLink url={api.downloadUrl(build.id, "export")} name={build.export_name ?? undefined} />
-                    <SplitControls split={split} />
-                  </>
-                )}
-              </div>
-              <div>
-                <h3>Air-gap bundle</h3>
-                <p className="faint" style={{ marginTop: "0.2rem" }}>
-                  The same image plus what an offline host needs to verify and understand it: a manifest
-                  (base image and digest, packages, checksums), the Containerfile it was built from,
-                  <span className="mono"> SHA256SUMS</span> and <span className="mono">INSTALL.txt</span>.
-                  Roughly the same size as the TAR.
-                </p>
-                {build.has_airgap ? (
-<>
-                    <a className="button primary" href={api.downloadUrl(build.id, "airgap")}>
-                      Download air-gap bundle ({formatBytes(build.airgap_size)})
-                    </a>{" "}
-                    <CopyLink url={api.downloadUrl(build.id, "airgap")} name={build.airgap_name ?? undefined} />
-                  </>
-                ) : (
-                  <button className="primary" onClick={makeBundle} disabled={busy}>
-                    {busy ? "Bundling…" : "Create air-gap bundle"}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-          {build.status === "ready" && build.has_export && !isStack && <SplitFiles buildId={build.id} split={split} />}
-          {build.export_sha256 && (
-            <p className="faint mono" style={{ wordBreak: "break-all", marginTop: "0.6rem" }}>
-              sha256:{build.export_sha256}
-            </p>
-          )}
-          {build.packages.length > 0 && (
-            <>
-              <h3 style={{ marginTop: "1rem" }}>Packages ({build.packages.length})</h3>
-              <p className="mono faint" style={{ wordBreak: "break-word" }}>{build.packages.join(" ")}</p>
-            </>
-          )}
-        </Card>
-
-        <Card title="Containerfile">
-          <pre className="code">{build.containerfile || "-"}</pre>
-        </Card>
-      </div>
+      <Split id="build" left={identity} right={output} initial={48} />
 
       {build.training && (
         <TrainingPanel
@@ -275,40 +305,19 @@ export default function BuildDetail() {
       {build.gpu_benchmark && build.status === "ready" && build.has_export && <GpuKit buildId={build.id} />}
 
       {build.status === "ready" && (
-        <SecurityPanel
-          buildId={build.id}
-          scannerAvailable={!!settings?.scanner?.available}
-          scannerDetail={settings?.scanner?.detail ?? ""}
-        />
+        <div id="security" style={{ scrollMarginTop: "calc(var(--topbar-h) + 1rem)" }}>
+          <SecurityPanel
+            buildId={build.id}
+            scannerAvailable={!!settings?.scanner?.available}
+            scannerDetail={settings?.scanner?.detail ?? ""}
+          />
+        </div>
       )}
 
       {build.status === "ready" && (
         <BuildDownloadLinks buildId={build.id} version={[build.has_export, build.has_airgap, split.status?.state,
           JSON.stringify(build.aiml?.exports ?? null)].join("|")} />
       )}
-
-      <Card
-        title="Build log"
-        actions={
-          <div className="row">
-            {running && (
-              <span className="faint" style={{ fontSize: "0.8rem" }}>
-                {live ? "streaming" : "reconnecting…"}
-              </span>
-            )}
-            <label className="check">
-              <input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} />
-              <span>Follow</span>
-            </label>
-          </div>
-        }
-      >
-        <div className="log" ref={logRef}>
-          {shown.map((line, index) => (
-            <LogLine key={index} line={line} />
-          ))}
-        </div>
-      </Card>
-    </>
+    </div>
   );
 }

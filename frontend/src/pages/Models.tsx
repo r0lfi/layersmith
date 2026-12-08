@@ -1,6 +1,7 @@
 import { FormEvent, Fragment, useCallback, useState } from "react";
 import { api, BuildStatus, CatalogModel, DownloadFile, formatDecimalBytes, LlmModel } from "../api";
-import { Banner, Card, Empty, StatusPill, useLoad, usePoll } from "../components/ui";
+import { Banner, Card, Empty, PageHeader, PageSkeleton, StatusPill, useLoad, usePoll } from "../components/ui";
+import { Icon } from "../components/Icons";
 import { DownloadAllButton } from "../components/DownloadAll";
 import { CopyLink } from "../components/DownloadLinks";
 
@@ -135,27 +136,22 @@ export default function Models() {
   }
 
   if (catalog.error) return <Banner>{catalog.error}</Banner>;
-  if (!catalog.data || !models.data) return <p className="dim">Loading…</p>;
+  if (!catalog.data || !models.data) return <PageSkeleton />;
   const data = catalog.data;
   const purposes = Object.entries(data.purposes);
 
   return (
-    <>
-      <div className="row">
-        <div>
-          <h1>Models</h1>
-          <p className="dim">
-            Open LLMs from Hugging Face for the GPU benchmark, downloaded once and handed over in parts under
-            1 GB. Stored in <span className="mono">{data.model_dir}</span>
-            {data.free_bytes !== null && <> · {formatDecimalBytes(data.free_bytes)} free</>}.
-          </p>
-        </div>
-        <span className="spacer" />
-        <button className="ghost" onClick={refresh}>Refresh</button>
-      </div>
+    <div className="page">
+      <PageHeader
+        title="Models"
+        lede={<>Open LLMs from Hugging Face for GPU images, downloaded once and handed over in parts under 1 GB.
+          Stored in <span className="mono">{data.model_dir}</span>
+          {data.free_bytes !== null && <> · {formatDecimalBytes(data.free_bytes)} free</>}.</>}
+        actions={<button className="ghost" onClick={refresh}><Icon name="refresh" />Refresh</button>}
+      />
 
       {message && (message.error ? <Banner>{message.text}</Banner>
-        : <p className="faint" role="status">{message.text}</p>)}
+        : <Banner kind="info">{message.text}</Banner>)}
 
       <Card title="Downloaded">
         {models.data.length === 0 ? (
@@ -286,6 +282,6 @@ export default function Models() {
           </p>
         </Card>
       </div>
-    </>
+    </div>
   );
 }

@@ -129,7 +129,7 @@ export function AirgapSettings() {
 
   const label = (field: string, text: string) => (
     <label htmlFor={`ag-${field}`}>
-      {text} <span className="faint mono">{envNames(field)}</span>
+      {text} <span className="faint mono" style={{ overflowWrap: "anywhere" }}>{envNames(field)}</span>
       {pinned.has(field) && <span className="pill queued" style={{ marginLeft: 8 }}>from environment</span>}
     </label>
   );
@@ -138,7 +138,7 @@ export function AirgapSettings() {
       <label className="check">
         <input type="checkbox" checked={!!form[field]} disabled={pinned.has(field)}
                onChange={(e) => setForm({ ...form, [field]: e.target.checked })} />
-        <strong>{text}</strong> <span className="faint mono">{envNames(field)}</span>
+        <strong>{text}</strong> <span className="faint mono" style={{ overflowWrap: "anywhere" }}>{envNames(field)}</span>
         {pinned.has(field) && <span className="pill queued">from environment</span>}
       </label>
       <div className="field-hint">{hint}</div>

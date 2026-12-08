@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, formatBytes } from "../api";
-import { Banner, Card, Stat, useLoad } from "../components/ui";
+import { Banner, Card, PageHeader, PageSkeleton, Stat, useLoad } from "../components/ui";
 import { AirgapSettings } from "../components/Airgap";
 
 export default function SettingsPage() {
@@ -15,7 +15,7 @@ export default function SettingsPage() {
   }, [data]);
 
   if (error) return <Banner>{error}</Banner>;
-  if (loading && !data) return <p className="dim">Loading…</p>;
+  if (loading && !data) return <PageSkeleton />;
   if (!data) return null;
 
   const changed = data.paths.filter((row) => row.editable && edits[row.field] && edits[row.field] !== row.path);
@@ -36,51 +36,26 @@ export default function SettingsPage() {
   }
 
   return (
-    <>
-      <h1>Settings</h1>
+    <div className="page">
+      <PageHeader title="Settings" lede="How this server builds, scans and stores images. Most values come from the environment." />
 
+      <div className="settings-grid">
       <Card title="About">
-        <div className="row" style={{ alignItems: "flex-start", gap: "1rem" }}>
-          <img src="/logo-mark.svg" alt="" width={48} height={48} />
+        <div className="row" style={{ alignItems: "center", gap: "0.9rem", marginBottom: "0.8rem" }}>
+          <img src="/logo-mark.svg" alt="" width={40} height={40} />
           <div>
-            <h2 style={{ margin: 0 }}>
-              {data.app_name} <span className="faint">{data.version}</span>
-            </h2>
-            <p className="dim" style={{ margin: "0.1rem 0" }}>{data.tagline}</p>
-            <p className="faint" style={{ margin: 0 }}>by xnett.org</p>
+            <h2 style={{ margin: 0 }}>{data.app_name} <span className="faint mono" style={{ fontWeight: 500 }}>{data.version}</span></h2>
+            <p className="dim" style={{ margin: 0 }}>{data.tagline} · by xnett.org</p>
           </div>
         </div>
-        <table className="table" style={{ marginTop: "0.8rem" }}>
-          <tbody>
-            <tr><td data-label="Version">Version</td><td className="mono">{data.version}</td></tr>
-            <tr>
-              <td data-label="Revision">Revision</td>
-              <td className="mono truncate" title={data.revision}>{data.revision}</td>
-            </tr>
-            <tr><td data-label="License">License</td><td>{data.license}</td></tr>
-            <tr>
-              <td data-label="Source">Source</td>
-              <td>
-                <a href={data.source_url} target="_blank" rel="noreferrer noopener">{data.source_url}</a>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </Card>
-
-      <Card title="Defaults">
-        <table className="table">
-          <tbody>
-            <tr>
-              <td data-label="Default architecture">Default architecture</td>
-              <td className="mono">{data.default_architecture}</td>
-            </tr>
-            <tr>
-              <td data-label="Default namespace">Default namespace</td>
-              <td className="mono">{data.default_namespace}</td>
-            </tr>
-          </tbody>
-        </table>
+        <dl className="kv">
+          <dt>Version</dt><dd className="mono">{data.version}</dd>
+          <dt>Revision</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{data.revision}</dd>
+          <dt>License</dt><dd>{data.license}</dd>
+          <dt>Source</dt><dd><a href={data.source_url} target="_blank" rel="noreferrer noopener">{data.source_url}</a></dd>
+          <dt>Default architecture</dt><dd className="mono">{data.default_architecture}</dd>
+          <dt>Default namespace</dt><dd className="mono">{data.default_namespace}</dd>
+        </dl>
       </Card>
 
       <Card title="Build backend">
@@ -165,6 +140,8 @@ export default function SettingsPage() {
         </p>
       </Card>
 
+      </div>
+
       <AirgapSettings />
 
       <Card title="Storage">
@@ -186,7 +163,7 @@ export default function SettingsPage() {
           <div className="field" key={row.field}>
             <label htmlFor={row.field}>
               {row.label}{" "}
-              <span className="faint mono">{row.variable}</span>
+              <span className="faint mono" style={{ overflowWrap: "anywhere" }}>{row.variable}</span>
               {row.source === "environment" && <span className="pill queued" style={{ marginLeft: 8 }}>from environment</span>}
               {row.source === "setting" && <span className="pill running" style={{ marginLeft: 8 }}>changed</span>}
             </label>
@@ -215,6 +192,6 @@ export default function SettingsPage() {
           </button>
         </div>
       </Card>
-    </>
+    </div>
   );
 }

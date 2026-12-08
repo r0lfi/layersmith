@@ -1,7 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="LayerSmith">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="LayerSmith">
   <title>LayerSmith</title>
-  <rect width="64" height="64" rx="14" fill="#0b1220"/>
-  <!-- Two layers only: at 16px the third one turns to mud. -->
-  <path d="M32 12 56 24 32 36 8 24Z" fill="#22d3ee"/>
-  <path d="M8 33 32 45 56 33 56 38 32 50 8 38Z" fill="#0e7490"/>
+  <rect width="32" height="32" rx="6" fill="#0A0A0A"/>
+  <g transform="translate(3.2 3.6) scale(0.8)">
+  <path d="M1 6.5H31V13.5H14Z" fill="#67E3F0"/>
+  <path d="M12 15.5H26V21.5H12Z" fill="#14C2DA"/>
+  <path d="M8 23.5H30L31.5 30.5H6.5Z" fill="#0E8FA3"/>
+  <path d="M22 0 23 2.5 25.5 3.5 23 4.5 22 7 21 4.5 18.5 3.5 21 2.5Z" fill="#F59E0B"/>
+  </g>
 </svg>
