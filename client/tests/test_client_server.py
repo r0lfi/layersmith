@@ -204,3 +204,19 @@ def test_a_post_is_sent_once_even_when_the_answer_is_slow(server, monkeypatch):
     time.sleep(1)
     builds = httpx.get(f"{server.url}/api/projects/{project['id']}").json()["builds"]
     assert len(builds) <= 1
+
+
+def test_updates_check_and_rebuild(server, capsys, tmp_path):
+    create_example(server, capsys, tmp_path)
+    code, out, err = run(server, ["--json", "updates", "check"], capsys)
+    assert code == 0, err
+    result = json.loads(out)
+    # Never built: nothing to compare, so no registry is asked.
+    assert [r["status"] for r in result["results"]] == ["unknown"] and result["updates"] == 0
+    code, out, err = run(server, ["updates", "rebuild", "--yes"], capsys)
+    assert code == 0 and "No project has a newer base image" in err
+    code, out, err = run(server, ["--json", "updates", "rebuild", "--yes", "alpine-tools"], capsys)
+    assert code == 0, err
+    assert [b["project_name"] for b in json.loads(out)["queued"]] == ["alpine-tools"]
+    code, out, _ = run(server, ["dashboard"], capsys)
+    assert code == 0 and "Running / queued" in out and "Critical / high" in out

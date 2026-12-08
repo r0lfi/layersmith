@@ -22,7 +22,7 @@ AppHeader {
     border-bottom: solid $ls-border;
 }
 LayerSmithApp.wide AppHeader { height: 6; }
-.logo { width: 12; height: 4; }
+.logo { width: 12; height: 3; padding-top: 1; }
 #logo-large { height: 5; display: none; }
 LayerSmithApp.wide #logo-large { display: block; }
 LayerSmithApp.wide #logo-medium { display: none; }
@@ -131,6 +131,7 @@ LayerSmithApp.medium .pane-hint, LayerSmithApp.compact .pane-hint { display: blo
 }
 .stat.last { margin-right: 0; }
 LayerSmithApp.compact .stats { margin-bottom: 0; }
+LayerSmithApp.compact #stat-storage { display: none; }
 LayerSmithApp.compact .stat { margin-right: 0; padding: 0 1; }
 
 .dashboard-row { height: auto; margin-bottom: 1; }

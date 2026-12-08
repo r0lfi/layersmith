@@ -47,36 +47,32 @@ NAVIGATION = [
 ]
 VIEWS = [entry for entry in NAVIGATION if entry]
 
-#: The mark: stacked layers with the front one labelled. Box-drawing
-#: characters only, so any terminal font draws it; a three-layer version for
-#: large terminals and a two-layer one where the header is lower.
-def _mark(rows) -> Text:
-    text = Text()
-    for index, row in enumerate(rows):
-        for segment, style in row:
-            text.append(segment, style=style)
-        if index < len(rows) - 1:
-            text.append("\n")
-    return text
+#: The mark: three layers stacked into an anvil, a spark above (brand/).
+#: Block characters with an ASCII fallback for terminals without UTF-8.
+LOGO_UNICODE = ("   ✦", " ▀▀▀▀▀▀███", "    ▐██▌", "   ▟████▙")
+LOGO_ASCII = ("   *", " =======##", "    |##|", "   /####\\")
+
+
+def _unicode_ok() -> bool:
+    import locale
+    import os
+    if os.environ.get("LAYERSMITH_ASCII") or os.environ.get("TERM") == "linux":
+        return False
+    encoding = (getattr(__import__("sys").stdout, "encoding", None) or locale.getpreferredencoding(False) or "")
+    return "utf" in encoding.lower()
 
 
 def logo(large: bool) -> Text:
-    back, middle, front = PALETTE["border"], PALETTE["cyan"], PALETTE["blue"]
-    letter_l, letter_s = f"bold {PALETTE['text']}", f"bold {PALETTE['blue']}"
-    if large:
-        return _mark([
-            [("    ╭───╮", back)],
-            [("  ╭─", middle), ("┴", back), ("─╮ ", middle), ("│", back)],
-            [("╭─", front), ("┴", middle), ("─╮ ", front), ("├", middle), ("─╯", back)],
-            [("│ ", front), ("L", letter_l), ("S", letter_s), ("├", front), ("─╯", middle)],
-            [("╰───╯", front)],
-        ])
-    return _mark([
-        [("  ╭─────╮", middle)],
-        [("╭─", front), ("┴", middle), ("───╮ ", front), ("│", middle)],
-        [("│ ", front), ("L", letter_l), (" ", front), ("S", letter_s), (" ├", front), ("─╯", middle)],
-        [("╰─────╯", front)],
-    ])
+    rows = LOGO_UNICODE if _unicode_ok() else LOGO_ASCII
+    colours = (PALETTE["spark"], "#67E3F0", PALETTE["blue"], "#0E8FA3")
+    if not large:
+        rows, colours = rows[1:], colours[1:]
+    text = Text()
+    for index, (row, colour) in enumerate(zip(rows, colours)):
+        text.append(row, style=colour)
+        if index < len(rows) - 1:
+            text.append("\n")
+    return text
 
 
 def wordmark() -> Text:

@@ -1,12 +1,15 @@
 """The LayerSmith terminal theme: every colour is defined here, once.
 
-Dark blue-grey surfaces with blue accents. Saturated blue marks what is
-active or focused; it is never the background of a large area. The values
-are truecolor; Textual and Rich reduce them for terminals with 256 or 16
-colours and drop them under NO_COLOR. The surfaces are deliberately close to
-grey, so a 256-colour terminal rounds them to dark greys rather than to the
-pure blue (#00005f) a saturated navy would become. Every status is also a
+The same family as the web UI (DESIGN.md) and Ops Center's opstui: neutral
+near-black surfaces, one accent (LayerSmith cyan) for focus, titles and the
+active choice, and status colours only for status. Every status is also a
 word, so nothing depends on colour alone.
+
+The values are truecolor. Textual and Rich reduce them for terminals with
+256 or 16 colours (COLORTERM, TERM) and drop colour under NO_COLOR. The
+surfaces are neutral greys, so a 256-colour terminal rounds them to the
+greyscale ramp instead of a tinted colour, and they stay readable over SSH,
+tmux and jumphosts.
 
 The stylesheet (layersmith.tcss) uses these through Textual's theme
 variables, plus the `ls-*` variables below.
@@ -22,19 +25,20 @@ from textual.theme import Theme
 from layersmith_client.text import clean
 
 PALETTE = {
-    "background": "#0B1016",   # app background
-    "panel": "#101923",        # panels
-    "raised": "#152231",       # raised surfaces, table headers
-    "border": "#2C4156",       # ordinary frames
-    "text": "#E6EDF3",         # primary text
-    "muted": "#94A3B8",        # labels, metadata
-    "blue": "#4DA3FF",         # accent: focus, titles, the active choice
-    "cyan": "#63C7E6",         # information accent
-    "selected": "#1D3D63",     # selected row, active menu entry
-    "hover": "#182B3F",        # hover, unfocused selection
-    "success": "#6BCB8B",
-    "warning": "#E9B75A",
-    "error": "#F17878",
+    "background": "#0A0A0A",   # app background
+    "panel": "#121212",        # panels
+    "raised": "#1A1A1A",       # raised surfaces, table headers
+    "border": "#2E2E2E",       # ordinary frames
+    "text": "#E9E9E7",         # primary text
+    "muted": "#A19F9B",        # labels, metadata
+    "blue": "#14C2DA",         # the accent (LayerSmith cyan): focus, titles, the active choice
+    "cyan": "#2BB3F3",         # information and running state
+    "selected": "#0E3A42",     # selected row, active menu entry
+    "hover": "#1C1C1C",        # hover, unfocused selection
+    "success": "#29BC5F",
+    "warning": "#F59F0A",
+    "error": "#EC5151",
+    "spark": "#F59E0B",        # the logo's spark only
 }
 
 #: Variables for the stylesheet, beyond Textual's own. Textual reads these

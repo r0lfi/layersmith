@@ -102,9 +102,10 @@ class DashboardView(View):
 
     def compose(self) -> ComposeResult:
         with Horizontal(classes="stats"):
-            yield StatTile("Projects", id="stat-projects")
-            yield StatTile("Builds", id="stat-builds")
-            yield StatTile("Images ready", id="stat-images")
+            yield StatTile("Images", id="stat-projects")
+            yield StatTile("Building", id="stat-builds")
+            yield StatTile("Crit / high", id="stat-images")
+            yield StatTile("Updates", id="stat-updates")
             yield StatTile("Stored archives", id="stat-storage", classes="last")
         with Horizontal(classes="dashboard-row"):
             yield Panel(new_table("Build", "Project", "Version", "Status", "Started", "Size", id="recent"),
@@ -127,9 +128,15 @@ class DashboardView(View):
 
     def show(self, data) -> None:
         stats, settings = data
+        security = stats.get("security") or {}
+        updates = stats.get("updates") or {}
         self.query_one("#stat-projects", StatTile).show(stats["projects"])
-        self.query_one("#stat-builds", StatTile).show(stats["builds"])
-        self.query_one("#stat-images", StatTile).show(stats["images"])
+        self.query_one("#stat-builds", StatTile).show(
+            stats.get("running", 0) + stats.get("queued", 0) if "queued" in stats else "N/A")
+        self.query_one("#stat-images", StatTile).show(
+            f"{security.get('critical', 0)}/{security.get('high', 0)}" if security else "N/A")
+        self.query_one("#stat-updates", StatTile).show(
+            (len(updates.get("available") or []) if updates.get("checked") else "-") if updates else "N/A")
         self.query_one("#stat-storage", StatTile).show(format_bytes(stats["storage_bytes"]))
         table = self.query_one("#recent", LsTable)
         selected = table.selected_key()
@@ -161,15 +168,28 @@ class DashboardView(View):
                                     "ok" if backend.get("available") else "bad")),
             ("Scanner", scanner_text),
             ("Storage free", f"{format_bytes(storage.get('free'))} of {format_bytes(storage.get('total'))}"),
+            ("Unscanned", security.get("unscanned", "N/A") if security else "N/A"),
+            ("Running / queued", f"{stats.get('running', 0)} / {stats.get('queued', 0)}" if "queued" in stats else "N/A"),
+            ("Base updates", "not checked yet (Projects, u)" if updates and not updates.get("checked")
+             else f"{len(updates.get('available') or [])} of {updates.get('checked')} checked" if updates else "N/A"),
+            ("Models", (f"{stats['models']['count']} ({format_bytes(stats['models']['bytes'])})"
+                        if stats["models"].get("count") else "none") if stats.get("models") else "N/A"),
             ("Namespace", settings.get("default_namespace")),
         ]))
-        if active:
+        queue = stats.get("active") or active
+        failed = stats.get("failed") or []
+        available = updates.get("available") or []
+        if queue or failed or available:
             activity = Table.grid(padding=(0, 1))
-            for build in active:
-                activity.add_row(build_status_cell(self.app, build["status"]),
-                                 safe(build_label(build)))
+            for build in queue:
+                activity.add_row(build_status_cell(self.app, build["status"]), safe(build_label(build)))
+            for build in failed[:3]:
+                activity.add_row(build_status_cell(self.app, build["status"]), safe(build_label(build)))
+            for item in available[:3]:
+                activity.add_row(badge(self.app, "UPDATE", "warn"),
+                                 safe(f"{item.get('project_name') or item.get('name')}  new base"))
         else:
-            activity = Text("No active builds", style=PALETTE["muted"])
+            activity = Text("Nothing needs attention", style=PALETTE["muted"])
         self.query_one("#activity", Static).update(activity)
         self.highlighted()
 
@@ -193,6 +213,7 @@ class ProjectsView(WorkspaceView):
     BINDINGS = [
         Binding("n", "new", "New"),
         Binding("b", "build", "Build"),
+        Binding("u", "check_updates", "Updates"),
         Binding("slash", "search", "Search"),
         # Shown in the details panel and in Help, to keep the footer readable.
         Binding("i", "import_file", "Import", show=False),
@@ -221,7 +242,7 @@ class ProjectsView(WorkspaceView):
                         yield Button("Build", id="project-build", variant="primary")
                         yield Button("Open", id="project-open")
                         yield Button("Logs", id="project-logs")
-                    yield Static(Text("More: i import  c clone  s save spec  d delete", style=STYLE["muted"]),
+                    yield Static(Text("More: u check updates  i import  c clone  s save spec  d delete", style=STYLE["muted"]),
                                  classes="more-keys")
                 yield Static("t: show the log", classes="pane-hint")
             yield LogPanel(id="project-log", title="Log")
@@ -302,6 +323,8 @@ class ProjectsView(WorkspaceView):
             ("Template", project.get("template")),
             ("Mode", "Advanced" if project.get("mode") == "advanced" else "Generated"),
             ("Base image", project.get("base_image")),
+            ("Base update", badge(self.app, "Available", "warn") if project.get("base_update_available")
+             else "Checked, up to date" if project.get("base_checked_at") else "Not checked (u)"),
             ("Repository", project.get("repository")),
             ("Next version", project.get("next_version")),
         ]))
@@ -401,6 +424,21 @@ class ProjectsView(WorkspaceView):
         project = self.selected()
         if project:
             start_build_dialog(self.app, project)
+
+    def action_check_updates(self) -> None:
+        """Ask the registries for every project's base image; b then builds a new version."""
+        self.app.notify("Checking base images...", markup=False)
+
+        def done(result):
+            found = [r["name"] for r in result.get("results") or [] if r.get("update_available")]
+            errors = sum(1 for r in result.get("results") or [] if r.get("status") == "error")
+            message = (f"Newer base image: {', '.join(clean(n) for n in found)}. Select one and press b."
+                       if found else "No newer base images.")
+            if errors:
+                message += f" {errors} could not be checked."
+            self.app.notify(message, markup=False, severity="warning" if found else "information", timeout=8)
+            self.activate()
+        self.app.run_api(lambda c: c.post("/updates/check", {"project_ids": []}), done, group="updates")
 
     def action_clone(self) -> None:
         project = self.selected()

@@ -246,8 +246,18 @@ def cmd_dashboard(args, out):
         stats = client.get("/stats")
 
     def human(d):
-        facts([("Projects", d["projects"]), ("Builds", d["builds"]), ("Images ready", d["images"]),
-               ("Stored archives", format_bytes(d["storage_bytes"]))])
+        security, updates = d.get("security") or {}, d.get("updates") or {}
+        rows = [("Projects", d["projects"]), ("Builds", d["builds"]), ("Images ready", d["images"]),
+                ("Stored archives", format_bytes(d["storage_bytes"]))]
+        if "queued" in d:
+            rows.append(("Running / queued", f"{d.get('running', 0)} / {d['queued']}"))
+        if security:
+            rows.append(("Critical / high", f"{security.get('critical', 0)} / {security.get('high', 0)}"
+                                            f"  ({security.get('unscanned', 0)} unscanned)"))
+        if updates:
+            rows.append(("Base updates", len(updates.get("available") or []) if updates.get("checked")
+                         else "not checked (layersmith updates check)"))
+        facts(rows)
         sys.stdout.write("\nRecent builds\n")
         builds_table(d.get("recent") or [])
     out.result(stats, human)
@@ -258,6 +268,45 @@ def builds_table(builds: list[dict]) -> None:
             format_when(b.get("started_at") or b.get("created_at")), format_duration(b.get("duration_seconds")),
             format_bytes(b.get("image_size")), b["id"]] for b in builds],
           ["BUILD", "PROJECT", "VERSION", "STATUS", "STARTED", "TOOK", "SIZE", "ID"], flex=1)
+
+
+# ---- base image updates
+
+def _project_ids(client, names) -> list[str]:
+    return [ops.resolve_project(client, name)["id"] for name in names or []]
+
+
+def cmd_updates_check(args, out):
+    with make_client(args, out) as client:
+        result = client.post("/updates/check", {"project_ids": _project_ids(client, args.projects)})
+
+    def human(d):
+        table([[r.get("name") or "-", r.get("base_image") or "-", r["status"], r.get("detail") or ""]
+               for r in d.get("results") or []], ["PROJECT", "BASE", "STATUS", "DETAIL"], flex=3)
+        sys.stdout.write(f"\n{d.get('updates', 0)} with a newer base image\n")
+    out.result(result, human)
+
+
+def cmd_updates_rebuild(args, out):
+    with make_client(args, out) as client:
+        ids = _project_ids(client, args.projects)
+        if not ids:
+            stats = client.get("/stats")
+            ids = [u["project_id"] for u in (stats.get("updates") or {}).get("available") or []]
+        if not ids:
+            out.info("No project has a newer base image. Run layersmith updates check first.")
+            out.result({"queued": [], "refused": []}, lambda d: None)
+            return
+        out.confirm(f"Build a new version of {len(ids)} project(s)?", args.yes)
+        result = client.post("/updates/rebuild", {"project_ids": ids})
+
+    def human(d):
+        for build in d.get("queued") or []:
+            sys.stdout.write(f"queued  {build.get('project_name') or build.get('project_id')} "
+                             f"{build.get('version')}\n")
+        for row in d.get("refused") or []:
+            sys.stdout.write(f"refused {row.get('name') or row.get('project_id')}: {row.get('error')}\n")
+    out.result(result, human)
 
 
 # ---- catalog
@@ -1233,6 +1282,13 @@ def build_parser() -> argparse.ArgumentParser:
     command(commands, "version", cmd_version, "show the client version (no server needed)")
     command(commands, "doctor", cmd_doctor, "check the client setup and the server, read-only")
     command(commands, "dashboard", cmd_dashboard, "counts and recent builds")
+
+    sub = group("updates", "newer base images: check, then build new versions")
+    s = command(sub, "check", cmd_updates_check, "compare each project's base image with its registry")
+    s.add_argument("projects", nargs="*", help="project ids or names (default: all)")
+    s = command(sub, "rebuild", cmd_updates_rebuild, "build a new version of projects with a newer base")
+    s.add_argument("projects", nargs="*", help="project ids or names (default: all with an update)")
+    s.add_argument("--yes", "-y", action="store_true", help="do not ask for confirmation")
 
     sub = group("config", "client configuration (this machine only)")
     command(sub, "show", cmd_config_show, "show the effective settings and where each comes from")
