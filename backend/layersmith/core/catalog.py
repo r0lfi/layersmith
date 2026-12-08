@@ -29,11 +29,13 @@ DISTROS = {
     },
     "Fedora": {
         "family": "rpm", "el": False,
-        "versions": {"44": "registry.fedoraproject.org/fedora:44", "43": "registry.fedoraproject.org/fedora:43"},
+        "versions": {"45": "registry.fedoraproject.org/fedora:45", "44": "registry.fedoraproject.org/fedora:44",
+                     "43": "registry.fedoraproject.org/fedora:43"},
     },
     "Ubuntu": {
         "family": "deb",
-        "versions": {"24.04": "docker.io/library/ubuntu:24.04", "22.04": "docker.io/library/ubuntu:22.04"},
+        "versions": {"26.04": "docker.io/library/ubuntu:26.04", "24.04": "docker.io/library/ubuntu:24.04",
+                     "22.04": "docker.io/library/ubuntu:22.04"},
     },
     "Debian": {
         "family": "deb",
@@ -41,7 +43,9 @@ DISTROS = {
     },
     "Alpine": {
         "family": "apk",
-        "versions": {"3.22": "docker.io/library/alpine:3.22", "3.21": "docker.io/library/alpine:3.21"},
+        "versions": {"3.25": "docker.io/library/alpine:3.25", "3.24": "docker.io/library/alpine:3.24",
+                     "3.23": "docker.io/library/alpine:3.23", "3.22": "docker.io/library/alpine:3.22",
+                     "3.21": "docker.io/library/alpine:3.21"},
     },
 }
 

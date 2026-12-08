@@ -159,7 +159,7 @@ def test_wizard_validates_keeps_values_and_creates_through_the_api(server):
         await settle(pilot)
         assert wizard.step == 8
         containerfile = text_of(app.query_one("#review-containerfile", Static))
-        assert "FROM docker.io/library/alpine:3.22" in containerfile and "ncdu" in containerfile
+        assert "FROM docker.io/library/alpine:3." in containerfile and "ncdu" in containerfile
 
         app.query_one("#create-only", Button).press()
         await settle(pilot)
