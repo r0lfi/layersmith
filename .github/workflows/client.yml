@@ -17,7 +17,9 @@ permissions:
 jobs:
   test:
     name: Client tests (Python ${{ matrix.python }})
-    runs-on: ubuntu-latest
+    # ubuntu-latest (26.04) has no Python 3.9 build; 24.04 still does, and
+    # 3.9 is what EL9 hosts ship, so keep testing it there.
+    runs-on: ${{ matrix.python == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
