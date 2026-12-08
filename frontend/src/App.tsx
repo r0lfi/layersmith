@@ -1,16 +1,18 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { Link, NavLink, Route, Routes, useLocation } from "react-router";
 import { api, Settings, Stats } from "./api";
 import { Icon, IconName } from "./components/Icons";
-import { Empty } from "./components/ui";
+import { Empty, PageSkeleton } from "./components/ui";
 import Dashboard from "./pages/Dashboard";
 import Projects from "./pages/Projects";
-import NewProject from "./pages/NewProject";
 import ProjectDetail from "./pages/ProjectDetail";
 import Builds from "./pages/Builds";
 import BuildDetail from "./pages/BuildDetail";
-import SettingsPage from "./pages/Settings";
-import Models from "./pages/Models";
+// The image wizards, Models and Settings load on first visit; the pages
+// people watch (dashboard, images, builds) are in the main bundle.
+const NewProject = lazy(() => import("./pages/NewProject"));
+const SettingsPage = lazy(() => import("./pages/Settings"));
+const Models = lazy(() => import("./pages/Models"));
 
 const NAV: { group?: string; to: string; label: string; icon: IconName; end?: boolean; count?: boolean }[] = [
   { to: "/", label: "Dashboard", icon: "dashboard", end: true },
@@ -137,6 +139,7 @@ export default function App() {
         </header>
 
         <main className="main" id="main">
+          <Suspense fallback={<PageSkeleton />}>
           <Routes>
             <Route path="/" element={<Dashboard activity={activity} error={activityError} />} />
             <Route path="/projects" element={<Projects />} />
@@ -148,6 +151,7 @@ export default function App() {
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Empty icon="info">Page not found. <Link to="/">Go to the dashboard</Link>.</Empty>} />
           </Routes>
+          </Suspense>
         </main>
 
         <footer className="footer">

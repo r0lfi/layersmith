@@ -188,10 +188,11 @@ export default function Projects() {
     try {
       const result = await api.rebuildImages(pickedIds);
       const refused = result.refused.map((row) => `${row.name ?? row.project_id}: ${row.error}`);
-      setMessage({ error: result.queued.length === 0, text: `Queued ${result.queued.length} new versions`
-        + (result.queued.length ? ` (${result.queued.map((b) => `${b.project_name} ${b.version}`).join(", ")})` : "")
-        + (refused.length ? `. Not queued: ${refused.join("; ")}` : "")
-        + ". Each build pulls the current base, runs its tests and is scanned when scanning is on." });
+      const queued = result.queued.map((b) => `${b.project_name} ${b.version}`);
+      setMessage({ error: queued.length === 0, text: (queued.length
+        ? `Queued ${queued.length} new version${queued.length === 1 ? "" : "s"}: ${queued.join(", ")}. `
+          + "Each build pulls the current base, runs its tests and is scanned when scanning is on."
+        : "Nothing was queued.") + (refused.length ? ` Not queued: ${refused.join("; ")}.` : "") });
       setPicked(new Set());
       reload();
     } catch (exc) {
