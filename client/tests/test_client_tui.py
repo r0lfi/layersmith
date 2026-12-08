@@ -342,3 +342,25 @@ def test_layout_mode_per_terminal_size(server, size, mode):
 def test_the_stylesheet_ships_with_the_package():
     from importlib.resources import files
     assert files("layersmith_client.tui").joinpath("layersmith.tcss").is_file()
+
+
+def test_u_checks_base_images_and_the_dashboard_shows_the_new_figures(server):
+    make_project(server)
+
+    async def scenario(app, pilot):
+        app.show_view("dashboard")
+        await settle(pilot)
+        updates = text_of(app.query_one("#stat-updates"))
+        assert "Updates" in updates and "-" in updates  # never checked
+        assert "Not checked yet" in text_of(app.query_one("#server-facts", Static)) or \
+            "not checked yet" in text_of(app.query_one("#server-facts", Static))
+        app.show_view("projects")
+        await settle(pilot)
+        app.query_one("#project-table", DataTable).focus()
+        await pilot.press("u")
+        await settle(pilot, rounds=10)
+        # Never built, so nothing to compare and no registry asked; the note says so.
+        assert any("No newer base images" in str(n.message) for n in app._notifications)
+        assert "Not checked (u)" in text_of(app.query_one("#project-facts", Static)) or \
+            "up to date" in text_of(app.query_one("#project-facts", Static))
+    drive(server.config(), scenario)
