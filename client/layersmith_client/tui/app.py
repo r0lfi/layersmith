@@ -8,6 +8,9 @@ Quitting the interface never stops anything on the server.
 
 from __future__ import annotations
 
+import locale
+import os
+import sys
 from typing import Callable
 
 from rich.text import Text
@@ -54,11 +57,10 @@ LOGO_ASCII = ("   *", " =======##", "    |##|", "   /####\\")
 
 
 def _unicode_ok() -> bool:
-    import locale
-    import os
+    """Block characters need a UTF-8 terminal; the Linux console and LAYERSMITH_ASCII=1 get ASCII."""
     if os.environ.get("LAYERSMITH_ASCII") or os.environ.get("TERM") == "linux":
         return False
-    encoding = (getattr(__import__("sys").stdout, "encoding", None) or locale.getpreferredencoding(False) or "")
+    encoding = getattr(sys.stdout, "encoding", None) or locale.getpreferredencoding(False) or ""
     return "utf" in encoding.lower()
 
 
