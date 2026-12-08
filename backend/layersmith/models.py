@@ -80,7 +80,9 @@ class Build(Base):
     reason: Mapped[str] = mapped_column(String(32), default="build")  # build | rebuild | base_update | clone
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
     error: Mapped[str | None] = mapped_column(Text)
-    log: Mapped[str] = mapped_column(Text, default="")
+    # Deferred: up to 500 kB per build, read only by the build page and the log
+    # stream. Without it every list, poll and dashboard query loaded every log.
+    log: Mapped[str] = mapped_column(Text, default="", deferred=True)
 
     # Immutable snapshot of exactly what was built.
     mode: Mapped[str] = mapped_column(String(16), default="gui")

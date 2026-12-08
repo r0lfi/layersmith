@@ -21,7 +21,7 @@ from layersmith.core.spec import (
     NAME_RE, REPOSITORY_RE, VERSION_RE, InvalidSpec, check, image_ref, next_patch, parse_reference, validate_spec,
     version_key,
 )
-from layersmith.models import Blob, Build, Project, next_build_number, utcnow
+from layersmith.models import ACTIVE_STATES, Blob, Build, Project, Scan, next_build_number, utcnow
 from layersmith.opencode import catalog as opencode_catalog
 from layersmith.opencode import recipes as opencode_recipes
 from layersmith.openshift import catalog as openshift_catalog
@@ -61,6 +61,7 @@ def _project_json(project: Project, builds: list[Build] | None = None) -> dict:
         "base_image": project.base_image, "base_digest": project.base_digest,
         "base_upstream_digest": project.base_upstream_digest,
         "base_update_available": project.base_update_available,
+        "base_checked_at": project.base_checked_at,
         "created_at": project.created_at, "updated_at": project.updated_at,
     }
     if builds is not None:
@@ -95,13 +96,50 @@ def _lint_ai_containerfile(payload: "ProjectIn") -> None:
         if errors:
             raise InvalidSpec("; ".join(errors[:5]))
 
+def _brief(build: Build | None) -> dict | None:
+    if build is None:
+        return None
+    return {"id": build.id, "number": build.number, "version": build.version, "status": build.status,
+            "architecture": build.architecture, "image_size": build.image_size, "image_digest": build.image_digest,
+            "base_digest": build.base_digest, "finished_at": build.finished_at, "created_at": build.created_at}
+
+def latest_builds(session) -> tuple[dict, dict]:
+    """Per project: its newest build, and its newest ready build (the image in use)."""
+    latest, ready = {}, {}
+    for build in session.scalars(select(Build).order_by(Build.number.desc())):
+        latest.setdefault(build.project_id, build)
+        if build.status == "ready":
+            ready.setdefault(build.project_id, build)
+    return latest, ready
+
+def latest_scans(session, build_ids) -> dict:
+    """Per build: its newest scan, as a short summary (state, severity counts, SBOM)."""
+    out = {}
+    if not build_ids:
+        return out
+    for scan in session.scalars(select(Scan).where(Scan.build_id.in_(list(build_ids)))
+                                .order_by(Scan.created_at.desc())):
+        if scan.build_id in out:
+            continue
+        vulns = (scan.counts or {}).get("vulnerability", {})
+        out[scan.build_id] = {"id": scan.id, "state": scan.state, "total": scan.total,
+                              "severity": {level: vulns.get(level, 0)
+                                           for level in ("critical", "high", "medium", "low", "unknown")},
+                              "sbom": bool(scan.sbom_format), "finished_at": scan.finished_at}
+    return out
+
 @router.get("/projects")
 def list_projects(state=Depends(get_state)):
     with state["session_factory"]() as session:
         projects = session.scalars(
             select(Project).where(Project.deleted_at.is_(None)).order_by(Project.name)).all()
         counts = dict(session.execute(select(Build.project_id, func.count()).group_by(Build.project_id)).all())
-        return [{**_project_json(p), "build_count": counts.get(p.id, 0)} for p in projects]
+        latest, ready = latest_builds(session)
+        scans = latest_scans(session, [b.id for b in ready.values()])
+        return [{**_project_json(p), "build_count": counts.get(p.id, 0),
+                 "latest_build": _brief(latest.get(p.id)), "image": _brief(ready.get(p.id)),
+                 "scan": scans.get(ready[p.id].id) if p.id in ready else None}
+                for p in projects]
 
 @router.post("/projects", status_code=201)
 def create_project(payload: ProjectIn, state=Depends(get_state)):
@@ -230,42 +268,45 @@ def delete_project(project_id: str, state=Depends(get_state)):
         project.deleted_at = utcnow()
         session.commit()
 
+def queue_build(session, project: Project, version: str | None, reason: str) -> Build:
+    """Create a queued build of the project's current definition; raises HTTPException when it cannot."""
+    try:
+        version = check(VERSION_RE, version or project.next_version, "version")
+        reference = image_ref(project.repository, version)
+    except InvalidSpec as exc:
+        raise HTTPException(422, str(exc))
+    if session.scalar(select(Build).where(Build.project_id == project.id, Build.version == version)):
+        raise HTTPException(409, f"Version {version} has already been built. Versions are never overwritten.")
+    if session.scalar(select(func.count()).select_from(Build)
+                      .where(Build.project_id == project.id, Build.status.in_(ACTIVE_STATES))):
+        raise HTTPException(409, "A build for this project is already running")
+
+    build = Build(project_id=project.id, number=next_build_number(session), version=version,
+                  reason=reason, mode=project.mode, spec=dict(project.spec or {}),
+                  containerfile=project.containerfile, base_image=project.base_image,
+                  architecture=(project.spec or {}).get("architecture",
+                                                        config.settings().default_architecture),
+                  image_ref=reference, files=(project.spec or {}).get("files", []))
+    session.add(build)
+    # Only move the suggestion forward: building an older version
+    # explicitly must not rewind it.
+    if version_key(next_patch(version)) > version_key(project.next_version):
+        project.next_version = next_patch(version)
+    try:
+        session.commit()
+    except IntegrityError:
+        # Two requests raced past the checks above; the unique constraints
+        # on (project, version) and build number are the real guard.
+        session.rollback()
+        raise HTTPException(409, f"Version {version} is already being built")
+    return build
+
 @router.post("/projects/{project_id}/builds", status_code=202)
 def start_build(project_id: str, payload: BuildIn, state=Depends(get_state)):
     service: BuildService = state["build_service"]
     with state["session_factory"]() as session:
         project = _load_project(session, project_id)
-        try:
-            version = check(VERSION_RE, payload.version or project.next_version, "version")
-            reference = image_ref(project.repository, version)
-        except InvalidSpec as exc:
-            raise HTTPException(422, str(exc))
-        if session.scalar(select(Build).where(Build.project_id == project_id, Build.version == version)):
-            raise HTTPException(409, f"Version {version} has already been built. Versions are never overwritten.")
-        if session.scalar(select(func.count()).select_from(Build)
-                          .where(Build.project_id == project_id, Build.status.in_(("queued", "preparing",
-                                                                                   "pulling", "building",
-                                                                                   "testing", "exporting")))):
-            raise HTTPException(409, "A build for this project is already running")
-
-        build = Build(project_id=project.id, number=next_build_number(session), version=version,
-                      reason=payload.reason, mode=project.mode, spec=dict(project.spec or {}),
-                      containerfile=project.containerfile, base_image=project.base_image,
-                      architecture=(project.spec or {}).get("architecture",
-                                                            config.settings().default_architecture),
-                      image_ref=reference, files=(project.spec or {}).get("files", []))
-        session.add(build)
-        # Only move the suggestion forward: building an older version
-        # explicitly must not rewind it.
-        if version_key(next_patch(version)) > version_key(project.next_version):
-            project.next_version = next_patch(version)
-        try:
-            session.commit()
-        except IntegrityError:
-            # Two requests raced past the checks above; the unique constraints
-            # on (project, version) and build number are the real guard.
-            session.rollback()
-            raise HTTPException(409, f"Version {version} is already being built")
+        build = queue_build(session, project, payload.version, payload.reason)
         build_id, payload_out = build.id, _build_json(build, project)
 
     service.enqueue(build_id)

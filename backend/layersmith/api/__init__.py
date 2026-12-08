@@ -20,6 +20,7 @@ from layersmith.airgap import policy as airgap_policy
 from layersmith.airgap.images import GuardedBackend
 from layersmith.api import (
     aiml, airgap, builds, gpu_benchmark, llm, opencode, openshift, projects, scans, stack, system, training,
+    updates,
 )
 from layersmith.api.builds import LOG_REPLAY_LINES
 from layersmith.api.stack import _prepare_stack
@@ -31,7 +32,8 @@ from layersmith.services.builds import BuildService, aiml_recipe, gpu_benchmark_
 from layersmith.services.scanning import ScanService, sweep_temporary_exports
 
 #: Every area's routes. No two routes overlap, so the order does not decide which one answers.
-ROUTERS = (system, scans, projects, builds, airgap, training, gpu_benchmark, aiml, openshift, opencode, llm, stack)
+ROUTERS = (system, scans, projects, builds, updates, airgap, training, gpu_benchmark, aiml, openshift, opencode, llm,
+           stack)
 
 
 def create_app(settings=None) -> FastAPI:

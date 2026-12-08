@@ -101,14 +101,62 @@ def update_storage(payload: StorageIn, state=Depends(get_state)):
 
 @router.get("/stats")
 def stats(state=Depends(get_state)):
+    """Everything the dashboard shows, from recorded data only: nothing here is estimated."""
+    from layersmith.api.projects import latest_builds, latest_scans
+    from layersmith.models import ACTIVE_STATES, LlmModel
+
+    app_settings = config.settings()
     with state["session_factory"]() as session:
-        projects = session.scalar(select(func.count()).select_from(Project).where(Project.deleted_at.is_(None)))
-        builds = session.scalar(select(func.count()).select_from(Build))
-        images = session.scalar(select(func.count()).select_from(Build).where(Build.status == "ready"))
-        stored = session.scalar(select(func.sum(Build.export_size)).where(Build.export_size.isnot(None))) or 0
-        recent = session.scalars(select(Build).order_by(Build.number.desc()).limit(5)).all()
+        live = {p.id: p for p in session.scalars(select(Project).where(Project.deleted_at.is_(None)))}
         owners = {p.id: p for p in session.scalars(select(Project)).all()}
+        by_status = dict(session.execute(select(Build.status, func.count()).group_by(Build.status)).all())
+        stored = session.scalar(select(func.sum(Build.export_size)).where(Build.export_size.isnot(None))) or 0
+        airgap = session.scalar(select(func.sum(Build.airgap_size)).where(Build.airgap_size.isnot(None))) or 0
+        recent = session.scalars(select(Build).order_by(Build.number.desc()).limit(8)).all()
+        active = session.scalars(select(Build).where(Build.status.in_(ACTIVE_STATES))
+                                 .order_by(Build.number)).all()
+        failed = session.scalars(select(Build).where(Build.status == "failed")
+                                 .order_by(Build.number.desc()).limit(5)).all()
+        _, ready = latest_builds(session)
+        in_use = {pid: build for pid, build in ready.items() if pid in live}
+        scans = latest_scans(session, [b.id for b in in_use.values()])
+        security = {"scanned": 0, "unscanned": 0, "critical": 0, "high": 0, "images": []}
+        for pid, build in in_use.items():
+            scan = scans.get(build.id)
+            if not scan or scan["state"] != "completed":
+                security["unscanned"] += 1
+                continue
+            security["scanned"] += 1
+            security["critical"] += scan["severity"]["critical"]
+            security["high"] += scan["severity"]["high"]
+            if scan["severity"]["critical"] or scan["severity"]["high"]:
+                security["images"].append({"project_id": pid, "name": live[pid].name, "build_id": build.id,
+                                           "version": build.version, **scan["severity"]})
+        security["images"].sort(key=lambda row: (-row["critical"], -row["high"]))
+        updates = [{"project_id": p.id, "name": p.name, "base_image": p.base_image,
+                    "checked_at": p.base_checked_at} for p in live.values() if p.base_update_available]
+        checked = [p.base_checked_at for p in live.values() if p.base_checked_at]
+        models = session.execute(select(func.count(), func.sum(LlmModel.total_bytes))
+                                 .where(LlmModel.status == "ready")).one()
+        releases = sorted(in_use.values(), key=lambda b: b.finished_at or b.created_at, reverse=True)[:6]
+        disk = None
+        try:
+            usage = shutil.disk_usage(app_settings.data_dir)
+            disk = {"path": str(app_settings.data_dir), "total": usage.total, "used": usage.used,
+                    "free": usage.free}
+        except OSError:
+            pass
         return {
-            "projects": projects, "builds": builds, "images": images, "storage_bytes": int(stored),
+            "projects": len(live), "builds": sum(by_status.values()), "images": by_status.get("ready", 0),
+            "storage_bytes": int(stored), "airgap_bytes": int(airgap), "by_status": by_status,
+            "queued": by_status.get("queued", 0), "running": len(active) - by_status.get("queued", 0),
+            "active": [_build_json(b, owners.get(b.project_id)) for b in active],
+            "failed": [_build_json(b, owners.get(b.project_id)) for b in failed],
             "recent": [_build_json(b, owners.get(b.project_id)) for b in recent],
+            "releases": [_build_json(b, owners.get(b.project_id)) for b in releases],
+            "security": security,
+            "updates": {"available": updates, "checked_at": max(checked) if checked else None,
+                        "checked": len(checked)},
+            "models": {"count": models[0] or 0, "bytes": int(models[1] or 0)},
+            "disk": disk,
         }
