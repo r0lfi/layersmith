@@ -280,7 +280,11 @@ def test_unknown_api_paths_answer_as_api_not_as_the_web_app(tmp_path):
             assert response.status_code == 404, f"{path} returned {response.status_code}"
             assert "<!doctype html>" not in response.text.lower(), path
         # Application routes still fall back to the web app.
-        assert web.get("/builds/anything").text.startswith("<!doctype html>")
+        page = web.get("/builds/anything")
+        assert page.text.startswith("<!doctype html>")
+        # Revalidated every time, so an upgrade shows up without a hard reload.
+        assert page.headers["cache-control"] == "no-cache"
+        assert web.get("/").headers["cache-control"] == "no-cache"
 
 
 def test_a_symlinked_blob_is_refused_explicitly(env):  # noqa: F811

@@ -125,7 +125,10 @@ def create_app(settings=None) -> FastAPI:
             # sibling "/srv/static-private".
             if full_path and candidate.is_file() and candidate.is_relative_to(root):
                 return FileResponse(candidate)
-            return FileResponse(root / "index.html")
+            # index.html names the hashed bundles of this release, so the
+            # browser must ask again each time; otherwise a tab or cache from
+            # before an upgrade keeps showing the old UI.
+            return FileResponse(root / "index.html", headers={"Cache-Control": "no-cache"})
 
     @app.websocket("/api/builds/{build_id}/logs")
     async def build_logs(websocket: WebSocket, build_id: str):
