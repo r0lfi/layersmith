@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 env:
-  TRIVY_VERSION: "0.74.0"
+  TRIVY_VERSION: "0.77.0"
 
 jobs:
   dependencies:
@@ -119,8 +119,9 @@ jobs:
             --security-opt no-new-privileges --cap-drop ALL \
             -v /tmp/layersmith-ci.tar:/scan/image.tar:ro \
             -v trivy-db:/root/.cache \
+            -v "$PWD/.trivyignore:/scan/.trivyignore:ro" \
             ghcr.io/aquasecurity/trivy:${TRIVY_VERSION} \
-            image --input /scan/image.tar \
+            image --input /scan/image.tar --ignorefile /scan/.trivyignore \
             --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 --no-progress
 
       # Everything else, including what has no fix yet, so it is visible

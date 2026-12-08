@@ -1,0 +1,11 @@
+# Accepted findings in the LayerSmith application image. Each entry says why
+# and expires, so the strict scan in security.yml fails again on that date if
+# nothing has changed. The "Report everything else" step still lists them.
+
+# docker-buildx (copied from docker:29-cli) is built with
+# github.com/moby/go-archive v0.2.0: arbitrary file write via link following
+# in tar extraction, fixed in go-archive 0.3.0. No buildx release has it yet
+# (v0.39.1 still pins 0.2.0). LayerSmith only builds with buildx and loads the
+# result into the daemon; it never extracts an untrusted tar with it.
+# Replace with a buildx that carries go-archive >= 0.3.0 when one is released.
+CVE-2026-17106 exp:2027-01-15

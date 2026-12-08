@@ -75,7 +75,11 @@ WORKDIR /app
 # Runtime dependencies only: no compiler or build tooling is kept here.
 COPY backend/pyproject.toml ./pyproject.toml
 COPY backend/layersmith ./layersmith
+# pip goes once the app is installed: the server never installs anything at
+# runtime, and pip's own vendored packages (an old setuptools) would ship
+# findings that nothing here uses.
 RUN pip install --no-cache-dir . \
+    && pip uninstall -y pip \
     && find /usr/local -name '__pycache__' -type d -prune -exec rm -rf {} +
 
 COPY --from=ui /ui/dist ./static
