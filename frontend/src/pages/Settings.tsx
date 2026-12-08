@@ -50,7 +50,7 @@ export default function SettingsPage() {
         </div>
         <dl className="kv">
           <dt>Version</dt><dd className="mono">{data.version}</dd>
-          <dt>Revision</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{data.revision}</dd>
+          <dt>Revision</dt><dd className="mono" style={{ fontSize: "0.75rem" }}>{data.revision}</dd>
           <dt>License</dt><dd>{data.license}</dd>
           <dt>Source</dt><dd><a href={data.source_url} target="_blank" rel="noreferrer noopener">{data.source_url}</a></dd>
           <dt>Default architecture</dt><dd className="mono">{data.default_architecture}</dd>

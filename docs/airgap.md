@@ -349,7 +349,7 @@ page and in each kit as `airgap/components.json`).
 | vLLM Semantic Router v0.4.0 | full | `HF_HUB_OFFLINE=1`, tracing off in its configuration, pinned pre-installed models | nothing |
 | Envoy v1.35.3, Prometheus v3.15.1, DCGM exporter | full | none needed | nothing |
 | Grafana 13.2.5 | full | reporting, update and plugin-update checks, feedback links, news, Gravatar, external snapshots, plugin preinstall/catalogue/key retrieval, cloud migration off | nothing |
-| Trivy 0.74.0 (LayerSmith's scanner) | **partial** | offline flags and `--network none` | the vulnerability database must be carried in |
+| Trivy 0.77.0 (LayerSmith's scanner) | **partial** | offline flags and `--network none` | the vulnerability database must be carried in |
 | Qdrant, PostgreSQL, Redis, MCP servers | n/a | Qdrant: `QDRANT__TELEMETRY_DISABLED=true` | not part of a LayerSmith stack yet; MCP servers must be reviewed one by one |
 
 No component LayerSmith ships has mandatory external licence validation.

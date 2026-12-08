@@ -168,13 +168,13 @@ export default function BuildDetail({ id: embeddedId }: { id?: string } = {}) {
       <dl className="kv">
         <dt>Image</dt><dd className="mono">{build.image_ref ?? "-"}</dd>
         <dt>Base</dt><dd className="mono">{build.base_image ?? "-"}</dd>
-        <dt>Base digest</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{build.base_digest ?? "-"}</dd>
-        <dt>Image digest</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{build.image_digest ?? "-"}</dd>
+        <dt>Base digest</dt><dd className="mono" style={{ fontSize: "0.75rem" }}>{build.base_digest ?? "-"}</dd>
+        <dt>Image digest</dt><dd className="mono" style={{ fontSize: "0.75rem" }}>{build.image_digest ?? "-"}</dd>
         <dt>Architecture</dt><dd className="mono">{build.architecture}</dd>
         <dt>Image size</dt><dd>{formatBytes(build.image_size)}</dd>
         <dt>Started</dt><dd>{formatWhen(build.started_at)}{build.reason !== "build" ? ` · ${build.reason.replace("_", " ")}` : ""}</dd>
         <dt>Duration</dt><dd>{formatDuration(build.duration_seconds)}</dd>
-        {build.export_sha256 && <><dt>Archive SHA-256</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{build.export_sha256}</dd></>}
+        {build.export_sha256 && <><dt>Archive SHA-256</dt><dd className="mono" style={{ fontSize: "0.75rem" }}>{build.export_sha256}</dd></>}
       </dl>
 
       {build.status === "ready" && isStack && (

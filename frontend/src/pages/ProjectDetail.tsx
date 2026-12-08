@@ -84,9 +84,9 @@ function Compare({ builds }: { builds: Build[] }) {
                   <tr key={label}>
                     <td data-label="" className="dim nowrap">{label}</td>
                     <td data-label={left.version} className={label.includes("digest") || label === "Base" ? "mono" : ""}
-                      style={label.includes("digest") ? { fontSize: "0.72rem" } : undefined}>{a ?? "-"}</td>
+                      style={label.includes("digest") ? { fontSize: "0.75rem" } : undefined}>{a ?? "-"}</td>
                     <td data-label={right.version} className={label.includes("digest") || label === "Base" ? "mono" : ""}
-                      style={{ ...(label.includes("digest") ? { fontSize: "0.72rem" } : {}), ...(a !== b ? { color: "var(--accent)" } : {}) }}>
+                      style={{ ...(label.includes("digest") ? { fontSize: "0.75rem" } : {}), ...(a !== b ? { color: "var(--accent)" } : {}) }}>
                       {b ?? "-"}{a !== b && <span className="sr-only"> (changed)</span>}
                     </td>
                   </tr>

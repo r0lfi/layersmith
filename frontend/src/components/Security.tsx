@@ -165,10 +165,16 @@ export function SecurityPanel({ buildId, scannerAvailable, scannerDetail }: {
     >
       {error && <Banner>{error}</Banner>}
 
-      {!scannerAvailable && (
+      {!scannerAvailable && !scans?.length && (
         <Banner>
           This image has not been scanned, so nothing is known about its vulnerabilities — which is not
           the same as it being clean. {scannerDetail}
+        </Banner>
+      )}
+      {!scannerAvailable && !!scans?.length && (
+        <Banner kind="warn">
+          No scanner is available now, so this image cannot be rescanned. The results below are from its
+          last scan and grow older every day.
         </Banner>
       )}
 

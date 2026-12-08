@@ -23,7 +23,7 @@ jobs:
       matrix:
         # 3.9 is the oldest the client supports; the server needs 3.11+, so
         # the tests against the real API only run on the newer versions.
-        python: ["3.9", "3.12", "3.13"]
+        python: ["3.9", "3.12", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

@@ -4,10 +4,13 @@ Used by the project README.
 
 | File | Shows |
 | --- | --- |
-| `dashboard.png` | Dashboard with stats, quick-build tiles and recent builds |
-| `create-image.png` | Create image wizard, ideally the review step with the generated Containerfile |
-| `build.png` | A build page with the live log |
-| `image-details.png` | A finished build: image identity, packages and downloads |
+| `dashboard.png` | Dashboard: key figures, queue, failures, security, updates, releases, activity |
+| `create-image.png` | New image wizard, review step with the generated Containerfile |
+| `build.png` | A build page: identity and downloads beside the log/Containerfile |
+| `image-details.png` | An image: definition beside the Containerfile editor, versions |
+| `images.png` | Images list with the selected image beside it |
+| `compare.png` | Compare versions: digests, packages and Containerfile diff |
+| `mobile-dashboard.png`, `mobile-build.png` | The same pages at 390 px on a phone |
 | `security.png` | The Security panel on a build: severity counts, filters and findings |
 | `training-purpose.png` | LLM Training: purpose questions, recommendation and profile cards |
 | `training-software.png` | LLM Training: pinned base image and the tools included, with versions |
@@ -22,7 +25,9 @@ Guidelines:
 
 - Crop to the LayerSmith window. No browser chrome, bookmarks, tabs or URL bar.
 - Use demo data. No internal hostnames, project names, IP addresses or paths.
-- Keep the dark theme, at a width around 1280–1600 px.
+- Keep the dark theme, at a width around 1280–1600 px (phones: 390 px).
+- `training-build.png` and `training-getting-started.png` still show the
+  0.8 design; retake them with a real training build.
 - Terminal client images come from `client/scripts/tui_screenshots.py`, which
   runs the real TUI against a throwaway server with demo data and the
   address `https://layersmith.example.org`

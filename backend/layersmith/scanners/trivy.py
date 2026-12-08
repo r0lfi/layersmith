@@ -40,7 +40,7 @@ from layersmith.scanners.base import (
 
 #: Pinned by default: a scanner that changes under you is a poor scanner.
 #: Override with LAYERSMITH_SCANNER_IMAGE.
-DEFAULT_IMAGE = "ghcr.io/aquasecurity/trivy:0.74.0"
+DEFAULT_IMAGE = "ghcr.io/aquasecurity/trivy:0.77.0"
 DEFAULT_CACHE_VOLUME = "layersmith-trivy-db"
 
 #: Where the archive and the database live inside the Trivy container.
@@ -69,8 +69,8 @@ def _strict() -> bool:
 
 #: Strict Air-Gap Mode: what this scanner does offline (shown with LayerSmith's other components).
 AIRGAP_COMPONENT = {
-    "label": "Trivy (LayerSmith's scanner)", "version": "0.74.0", "offline": "partial",
-    "source": "pkg/flag/db_flags.go, global_flags.go, scan_flags.go at v0.74.0",
+    "label": "Trivy (LayerSmith's scanner)", "version": "0.77.0", "offline": "partial",
+    "source": "pkg/flag/db_flags.go, global_flags.go, scan_flags.go at v0.77.0",
     "flags": ["--skip-db-update", "--skip-java-db-update", "--offline-scan", "--skip-version-check",
               "--disable-telemetry", "--network none (container)"],
     "env": {}, "disabled": ["vulnerability DB download", "Java DB download", "version check", "telemetry",

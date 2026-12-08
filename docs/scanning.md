@@ -102,7 +102,7 @@ or as a binary on the host.
 Enable it by pulling the image on the machine that builds:
 
 ```bash
-docker pull ghcr.io/aquasecurity/trivy:0.74.0   # or podman pull
+docker pull ghcr.io/aquasecurity/trivy:0.77.0   # or podman pull
 ```
 
 That is the whole opt-in. `LAYERSMITH_SCANNER=auto` picks it up, and
@@ -117,7 +117,7 @@ The scan container is started like this - and nothing else is added:
   --cap-drop ALL \
   -v layersmith-trivy-db:/root/.cache \
   -v <archive>:/scan/image:ro,z \
-  ghcr.io/aquasecurity/trivy:0.74.0 image --input /scan/image ...
+  ghcr.io/aquasecurity/trivy:0.77.0 image --input /scan/image ...
 ```
 
 No socket. No `--privileged`. No host directories. The `z` (shared) SELinux
@@ -155,7 +155,7 @@ of LayerSmith knowing them:
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `IMAGE` | `ghcr.io/aquasecurity/trivy:0.74.0` | pinned; a scanner that changes under you is a poor scanner |
+| `IMAGE` | `ghcr.io/aquasecurity/trivy:0.77.0` | pinned; a scanner that changes under you is a poor scanner |
 | `MODE` | `auto` | `container`, or `binary` for a host install |
 | `BINARY` | `trivy` | the executable, in binary mode |
 | `RUNTIME` | the build runtime | which runtime starts the scan container |
@@ -167,7 +167,7 @@ of LayerSmith knowing them:
 
 ### What Trivy finds, and what it does not
 
-Verified against Trivy 0.74.0: vulnerabilities with fixed versions, secrets
+Verified against Trivy 0.77.0: vulnerabilities with fixed versions, secrets
 with a rule, file and line, and misconfigurations. Two things worth knowing:
 
 * Trivy allow-lists well-known documentation values, so a planted
@@ -207,12 +207,12 @@ precisely why that has to be written down.
 
 The scanner needs its vulnerability database, and an air-gapped host cannot
 download one. Fill the cache volume on a connected machine and carry it
-across. Verified with Trivy 0.74.0 (the database is about 1.3 GB unpacked):
+across. Verified with Trivy 0.77.0 (the database is about 1.3 GB unpacked):
 
 ```bash
 # On a connected machine
 podman run --rm -v layersmith-trivy-db:/root/.cache \
-  ghcr.io/aquasecurity/trivy:0.74.0 image --download-db-only
+  ghcr.io/aquasecurity/trivy:0.77.0 image --download-db-only
 
 podman run --rm -v layersmith-trivy-db:/root/.cache -v "$PWD":/out:z \
   docker.io/library/alpine:3.22 tar czf /out/trivy-db.tar.gz -C /root/.cache .

@@ -10,7 +10,7 @@
 # Publish: see .github/workflows/container.yml
 
 # --------------------------------------------------------------- web UI
-FROM docker.io/library/node:22-alpine AS ui
+FROM docker.io/library/node:24-alpine AS ui
 
 WORKDIR /ui
 # Dependencies first, so a source-only change reuses the install layer.
@@ -30,7 +30,7 @@ FROM docker.io/library/docker:29-cli AS cli
 
 
 # ------------------------------------------------------------- runtime
-FROM docker.io/library/python:3.12-slim AS runtime
+FROM docker.io/library/python:3.14-slim AS runtime
 
 # Stamped by the release build (see container.yml). The defaults mark a local
 # build as a development build instead of letting it claim to be a release.

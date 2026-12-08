@@ -100,8 +100,8 @@ function ImageSummary({ project, check, onBuilt }: {
         <dt>In use</dt>
         <dd>{image ? <><span className="mono">{image.version}</span> · {image.architecture} · {formatBytes(image.image_size)}</> : "Not built yet"}</dd>
         {image && <><dt>Built</dt><dd>{formatWhen(image.finished_at ?? image.created_at)}</dd></>}
-        {image?.image_digest && <><dt>Digest</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{image.image_digest}</dd></>}
-        {image?.base_digest && <><dt>Base digest</dt><dd className="mono" style={{ fontSize: "0.74rem" }}>{image.base_digest}</dd></>}
+        {image?.image_digest && <><dt>Digest</dt><dd className="mono" style={{ fontSize: "0.75rem" }}>{image.image_digest}</dd></>}
+        {image?.base_digest && <><dt>Base digest</dt><dd className="mono" style={{ fontSize: "0.75rem" }}>{image.base_digest}</dd></>}
         <dt>Security</dt>
         <dd>{image ? <SevInline severity={project.scan?.severity} state={project.scan?.state} /> : "-"}
           {project.scan?.sbom && <span className="faint"> · SBOM</span>}</dd>

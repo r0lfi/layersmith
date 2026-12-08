@@ -227,9 +227,35 @@ in `.env` with no rebuild. For rootless and more, see
 | --- | --- |
 | ![Dashboard](docs/screenshots/dashboard.png) | ![Create image](docs/screenshots/create-image.png) |
 
-| Live build log | Build and image details |
+| Build: image, downloads and log side by side | Image: definition beside the Containerfile editor |
 | --- | --- |
 | ![Build](docs/screenshots/build.png) | ![Image details](docs/screenshots/image-details.png) |
+
+| Images: list beside the selected image | Compare two versions |
+| --- | --- |
+| ![Images](docs/screenshots/images.png) | ![Compare versions](docs/screenshots/compare.png) |
+
+On a phone the sidebar becomes a menu and tables become compact rows:
+
+<p>
+  <img src="docs/screenshots/mobile-dashboard.png" alt="Dashboard on a phone" width="260">
+  <img src="docs/screenshots/mobile-build.png" alt="Build on a phone" width="260">
+</p>
+
+### Keeping images current
+
+**Images → Check for updates** asks each base image's registry for its
+current digest (anonymously, through the same outbound guard as every other
+request, so Strict Air-Gap Mode can forbid it) and marks the images whose base
+has moved since their last build. Select them and **Rebuild selected** builds
+a new version of each: a new, immutable version that pulls the current base,
+runs its tests and is scanned. Earlier versions are never overwritten. The
+same from a terminal:
+
+```bash
+layersmith updates check            # every image, or name some
+layersmith updates rebuild --yes    # every image with a newer base
+```
 
 Every finished image is scanned, if you configure a scanner. Severity counts
 filter the findings; a secret is reported as a rule, a file and a line, never

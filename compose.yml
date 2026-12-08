@@ -31,7 +31,7 @@ services:
 
       # ---- image scanning (optional) -------------------------------------
       # Off until the scanner image is present on the host:
-      #   docker pull ghcr.io/aquasecurity/trivy:0.74.0
+      #   docker pull ghcr.io/aquasecurity/trivy:0.77.0
       # LayerSmith then scans each finished image and reports what it found;
       # it never blocks a build. The scanner runs in its own container with
       # no socket, no added capabilities and one read-only mount.
