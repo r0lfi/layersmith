@@ -1,0 +1,18 @@
+LayerSmith terminal logo. The TUI and CLI use these; keep them in step with
+client/layersmith_client/tui/theme.py (LOGO_UNICODE, LOGO_ASCII).
+
+Unicode (UTF-8 terminals), 3 rows:
+
+   ✦
+ ▀▀▀▀▀▀███
+    ▐██▌     LayerSmith
+   ▟████▙
+
+ASCII fallback (LANG=C, serial consoles, NO_UNICODE):
+
+   *
+ =======##
+    |##|     LayerSmith
+   /####\
+
+One line, for status bars:  ▀█▌ LayerSmith   (ASCII: [=] LayerSmith)
