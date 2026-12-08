@@ -50,7 +50,12 @@ def _request(url: str, method: str = "GET", token: str | None = None):
     headers = {"Accept": ACCEPT, "User-Agent": "LayerSmith"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    return urllib.request.urlopen(urllib.request.Request(url, headers=headers, method=method), timeout=TIMEOUT)
+    return _urlopen(urllib.request.Request(url, headers=headers, method=method), timeout=TIMEOUT)
+
+
+def _urlopen(request, timeout):
+    """urlopen whose redirects pass the outbound guard too."""
+    return guard.opener("the base image update check").open(request, timeout=timeout)
 
 
 def _token(challenge: str, repository: str) -> str:
@@ -109,6 +114,7 @@ def check(project, built_digest: str | None) -> dict:
         return result
     if not built_digest:
         result["detail"] = "Not built yet, so there is nothing to compare"
+        return result
     try:
         digest = upstream_digest(reference)
     except (UpdateCheckError, guard.ExternalAccessRefused) as exc:

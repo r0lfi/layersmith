@@ -51,7 +51,7 @@ def test_upstream_digest_follows_the_anonymous_token_challenge(monkeypatch):
                                                               'service="registry.docker.io"'}, None)
         return FakeResponse(headers={"Docker-Content-Digest": NEW})
 
-    monkeypatch.setattr(updates.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(updates, "_urlopen", fake_urlopen)
     assert updates.upstream_digest("debian:13") == NEW
     assert seen[0][0] == "HEAD" and seen[-1] == ("HEAD", "https://registry-1.docker.io/v2/library/debian/manifests/13",
                                                  "Bearer abc")
@@ -123,3 +123,20 @@ def test_stats_reports_queue_failures_and_disk(client):
     assert [b["id"] for b in stats["releases"]] == [started["id"]]
     assert stats["security"]["unscanned"] == 1 and stats["security"]["scanned"] == 0
     assert stats["disk"]["total"] > 0 and stats["models"] == {"count": 0, "bytes": 0}
+
+
+def test_redirects_pass_the_outbound_guard(monkeypatch):
+    """A registry or mirror cannot hand a request on to a host the guard refuses."""
+    import urllib.request
+
+    from layersmith.airgap import guard
+
+    checked = []
+    monkeypatch.setattr(guard, "check_outbound", lambda url, purpose, policy=None: checked.append(url) or (
+        (_ for _ in ()).throw(guard.ExternalAccessRefused("refused")) if "internet" in url else None))
+    handler = next(h for h in guard.opener("test").handlers if isinstance(h, urllib.request.HTTPRedirectHandler))
+    request = urllib.request.Request("https://mirror.internal/v2/x")
+    assert handler.redirect_request(request, None, 302, "Found", {}, "https://mirror.internal/other") is not None
+    with pytest.raises(guard.ExternalAccessRefused):
+        handler.redirect_request(request, None, 302, "Found", {}, "https://internet.example/blob")
+    assert checked == ["https://mirror.internal/other", "https://internet.example/blob"]

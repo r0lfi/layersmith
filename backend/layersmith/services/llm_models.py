@@ -77,7 +77,9 @@ class ModelService:
     def __init__(self, session_factory, settings=None, opener=None):
         self.session_factory = session_factory
         self.settings = settings or config.settings()
-        self.opener = opener or urllib.request.build_opener()
+        from layersmith.airgap import guard
+
+        self.opener = opener or guard.opener("a model download")
         self.jobs = JobQueue("layersmith-models", lambda model_id: self.run(model_id),
                              lambda model_id, exc: self._set(model_id, status="failed",
                                                              error=f"Download worker error: {exc}"[:2000]))
@@ -112,7 +114,10 @@ class ModelService:
             raise ModelError(str(exc))
         request = urllib.request.Request(url, headers={"User-Agent": f"LayerSmith/{config.VERSION}",
                                                        **(headers or {})})
-        return self.opener.open(request, timeout=TIMEOUT)
+        try:
+            return self.opener.open(request, timeout=TIMEOUT)
+        except guard.ExternalAccessRefused as exc:  # a redirect to a host the guard refuses
+            raise ModelError(str(exc))
 
     def metadata(self, repo_id: str, revision: str = "main") -> dict:
         """Hugging Face's listing of one revision, with sizes and checksums."""
