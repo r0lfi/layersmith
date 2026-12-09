@@ -3,7 +3,7 @@
 All notable changes to LayerSmith. Versions follow semantic versioning; the
 version of a build comes from its tag (docs/RELEASING.md).
 
-## 0.9.0 (unreleased)
+## 0.9.0 (2026-12-09)
 
 Full notes: [docs/releases/0.9.0.md](docs/releases/0.9.0.md).
 
