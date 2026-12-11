@@ -8,9 +8,17 @@
 # Build:   podman build -t layersmith:local -f Containerfile .
 #          docker build  -t layersmith:local -f Containerfile .
 # Publish: see .github/workflows/container.yml
+#
+# Reproducible: every base image is pinned by digest (multi-arch index) and
+# the Python dependencies by version and hash (backend/requirements.lock).
+# To update, resolve the tag again and replace the digest, e.g.
+#   docker buildx imagetools inspect docker.io/library/python:3.14-slim
+# and regenerate the lock with
+#   uv pip compile backend/pyproject.toml --generate-hashes --universal \
+#     --python-version 3.14 --no-header -o backend/requirements.lock
 
 # --------------------------------------------------------------- web UI
-FROM docker.io/library/node:24-alpine AS ui
+FROM docker.io/library/node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 AS ui
 
 WORKDIR /ui
 # Dependencies first, so a source-only change reuses the install layer.
@@ -26,11 +34,15 @@ RUN npm run build
 # from the official image rather than curled from a release URL at build
 # time, so its content is pinned through the base image instead of being
 # fetched unverified.
-FROM docker.io/library/docker:29-cli AS cli
+FROM docker.io/library/docker:29-cli@sha256:eade43d42d61395f3378ab33afb671f8f31cdc1429a525341911346348173c35 AS cli
+
+# buildx from its own official image: it is released more often than the
+# client, and 0.39 is newer than the one docker:29-cli carries.
+FROM docker.io/docker/buildx-bin:0.39.1@sha256:65035f720fc63f266620394a62edcde2318b3611ceb50b77af984578d011a0d6 AS buildx
 
 
 # ------------------------------------------------------------- runtime
-FROM docker.io/library/python:3.14-slim AS runtime
+FROM docker.io/library/python:3.14-slim@sha256:38252129834048ebaf378a26f982717f92dc6328708291e8638eb3d9c5940e58 AS runtime
 
 # Stamped by the release build (see container.yml). The defaults mark a local
 # build as a development build instead of letting it claim to be a release.
@@ -62,7 +74,7 @@ COPY --from=cli /usr/local/bin/docker /usr/local/bin/docker
 # buildx is what makes `docker build` use BuildKit. Without it Docker falls
 # back to the legacy builder, which rejects the `COPY --chmod` that every
 # generated Containerfile uses.
-COPY --from=cli /usr/local/libexec/docker/cli-plugins/docker-buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
+COPY --from=buildx /buildx /usr/local/libexec/docker/cli-plugins/docker-buildx
 
 # Debian fixes reach the archive before the python base image is rebuilt;
 # take them now, so a release does not ship a known, already fixed issue.
@@ -73,12 +85,16 @@ RUN apt-get update \
 WORKDIR /app
 
 # Runtime dependencies only: no compiler or build tooling is kept here.
+# The locked dependencies first (hash-checked, in their own layer), then the
+# app itself without dependencies, so nothing unlocked can slip in.
+COPY backend/requirements.lock ./requirements.lock
+RUN pip install --no-cache-dir --require-hashes -r requirements.lock
 COPY backend/pyproject.toml ./pyproject.toml
 COPY backend/layersmith ./layersmith
 # pip goes once the app is installed: the server never installs anything at
 # runtime, and pip's own vendored packages (an old setuptools) would ship
 # findings that nothing here uses.
-RUN pip install --no-cache-dir . \
+RUN pip install --no-cache-dir --no-deps . \
     && pip uninstall -y pip \
     && find /usr/local -name '__pycache__' -type d -prune -exec rm -rf {} +
 
