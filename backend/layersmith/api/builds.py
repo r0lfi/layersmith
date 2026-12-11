@@ -74,9 +74,13 @@ def _build_json(build: Build, project: Project | None = None) -> dict:
     }
 
 @router.get("/builds")
-def list_builds(limit: int = 50, state=Depends(get_state)):
+def list_builds(limit: int = 50, stored: bool = False, state=Depends(get_state)):
+    """Newest builds first; `stored` lists only builds that keep an archive or bundle (up to 2000, for Storage)."""
     with state["session_factory"]() as session:
-        builds = session.scalars(select(Build).order_by(Build.number.desc()).limit(min(limit, 200))).all()
+        query = select(Build).order_by(Build.number.desc())
+        if stored:
+            query = query.where((Build.export_size.isnot(None)) | (Build.airgap_size.isnot(None)))
+        builds = session.scalars(query.limit(min(limit, 2000 if stored else 200))).all()
         projects = {p.id: p for p in session.scalars(select(Project)).all()}
         return [_build_json(b, projects.get(b.project_id)) for b in builds]
 

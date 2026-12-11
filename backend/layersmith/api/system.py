@@ -12,7 +12,7 @@ from layersmith.api.common import get_state
 from layersmith.backends import make_backend, probe_all
 from layersmith.core import catalog
 from layersmith.models import Build, Project
-from layersmith.services import storage
+from layersmith.services import dashboard, storage
 
 router = APIRouter(prefix="/api")
 
@@ -20,10 +20,16 @@ router = APIRouter(prefix="/api")
 #: Optional API additions a client can check for instead of guessing from the
 #: version. Additive only: a client must keep working without any of them.
 API_FEATURES = ["log-offset", "limits", "split-archive", "delete-build", "llm-models", "gpu-kit", "aiml", "openshift",
-                "opencode", "llm-stack"]
+                "opencode", "llm-stack", "dashboard-2"]
 
 class StorageIn(BaseModel):
     paths: dict[str, str]
+
+
+class ThresholdsIn(BaseModel):
+    warn: int
+    high: int
+    critical: int
 
 @router.get("/health")
 def health():
@@ -99,6 +105,22 @@ def update_storage(payload: StorageIn, state=Depends(get_state)):
             raise HTTPException(422, str(exc))
         return {"paths": storage.describe(session, app_settings)}
 
+@router.get("/settings/storage-thresholds")
+def get_thresholds(state=Depends(get_state)):
+    with state["session_factory"]() as session:
+        return dashboard.thresholds(session)
+
+
+@router.put("/settings/storage-thresholds")
+def update_thresholds(payload: ThresholdsIn, state=Depends(get_state)):
+    """Disk use, in percent, at which the dashboard warns. Nothing is ever deleted when one is reached."""
+    with state["session_factory"]() as session:
+        try:
+            return dashboard.save_thresholds(session, payload.model_dump())
+        except dashboard.ThresholdError as exc:
+            raise HTTPException(422, str(exc))
+
+
 @router.get("/stats")
 def stats(state=Depends(get_state)):
     """Everything the dashboard shows, from recorded data only: nothing here is estimated."""
@@ -120,37 +142,23 @@ def stats(state=Depends(get_state)):
         _, ready = latest_builds(session)
         in_use = {pid: build for pid, build in ready.items() if pid in live}
         scans = latest_scans(session, [b.id for b in in_use.values()])
-        security = {"scanned": 0, "unscanned": 0, "critical": 0, "high": 0, "images": []}
-        for pid, build in in_use.items():
-            scan = scans.get(build.id)
-            if not scan or scan["state"] != "completed":
-                security["unscanned"] += 1
-                continue
-            security["scanned"] += 1
-            security["critical"] += scan["severity"]["critical"]
-            security["high"] += scan["severity"]["high"]
-            if scan["severity"]["critical"] or scan["severity"]["high"]:
-                security["images"].append({"project_id": pid, "name": live[pid].name, "build_id": build.id,
-                                           "version": build.version, **scan["severity"]})
-        security["images"].sort(key=lambda row: (-row["critical"], -row["high"]))
+        history = dashboard.ready_history(session, in_use.keys())
+        security = dashboard.security(session, live, in_use, scans, history)
+        log_path = state["build_service"].log_path
         updates = [{"project_id": p.id, "name": p.name, "base_image": p.base_image,
                     "checked_at": p.base_checked_at} for p in live.values() if p.base_update_available]
         checked = [p.base_checked_at for p in live.values() if p.base_checked_at]
         models = session.execute(select(func.count(), func.sum(LlmModel.total_bytes))
                                  .where(LlmModel.status == "ready")).one()
         releases = sorted(in_use.values(), key=lambda b: b.finished_at or b.created_at, reverse=True)[:6]
-        disk = None
-        try:
-            usage = shutil.disk_usage(app_settings.data_dir)
-            disk = {"path": str(app_settings.data_dir), "total": usage.total, "used": usage.used,
-                    "free": usage.free}
-        except OSError:
-            pass
+        store = dashboard.storage(session, app_settings, int(stored), int(airgap), int(models[1] or 0))
+        events = dashboard.activity(session, owners, live)
         return {
             "projects": len(live), "builds": sum(by_status.values()), "images": by_status.get("ready", 0),
             "storage_bytes": int(stored), "airgap_bytes": int(airgap), "by_status": by_status,
             "queued": by_status.get("queued", 0), "running": len(active) - by_status.get("queued", 0),
-            "active": [_build_json(b, owners.get(b.project_id)) for b in active],
+            "active": [{**_build_json(b, owners.get(b.project_id)), "progress": dashboard.progress(b, log_path(b.id))}
+                       for b in active],
             "failed": [_build_json(b, owners.get(b.project_id)) for b in failed],
             "recent": [_build_json(b, owners.get(b.project_id)) for b in recent],
             "releases": [_build_json(b, owners.get(b.project_id)) for b in releases],
@@ -158,5 +166,7 @@ def stats(state=Depends(get_state)):
             "updates": {"available": updates, "checked_at": max(checked) if checked else None,
                         "checked": len(checked)},
             "models": {"count": models[0] or 0, "bytes": int(models[1] or 0)},
-            "disk": disk,
+            "disk": store["disk"],
+            "storage": store,
+            "activity": events,
         }

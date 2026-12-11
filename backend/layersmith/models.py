@@ -77,7 +77,7 @@ class Build(Base):
     number: Mapped[int] = mapped_column(Integer, unique=True, index=True)
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), index=True)
     version: Mapped[str] = mapped_column(String(32))
-    reason: Mapped[str] = mapped_column(String(32), default="build")  # build | rebuild | base_update | clone
+    reason: Mapped[str] = mapped_column(String(32), default="build")  # build | rebuild | base_update | security | clone
     status: Mapped[str] = mapped_column(String(16), default="queued", index=True)
     error: Mapped[str | None] = mapped_column(Text)
     # Deferred: up to 500 kB per build, read only by the build page and the log

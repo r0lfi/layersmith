@@ -1,6 +1,8 @@
 """Base image updates: check upstream digests, then rebuild the images whose base moved."""
 
 from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -20,6 +22,8 @@ MAX_PROJECTS = 100
 class SelectionIn(BaseModel):
     #: Projects to act on; empty means every project (check only).
     project_ids: list[str] = Field(default_factory=list, max_length=MAX_PROJECTS)
+    #: Recorded on each build: a newer base image, or fixes for scanner findings.
+    reason: Literal["base_update", "security"] = "base_update"
 
 
 @router.post("/updates/check")
@@ -54,7 +58,7 @@ def rebuild(payload: SelectionIn, state=Depends(get_state)):
                 refused.append({"project_id": project_id, "error": "Project not found"})
                 continue
             try:
-                build = queue_build(session, project, None, "base_update")
+                build = queue_build(session, project, None, payload.reason)
             except HTTPException as exc:
                 refused.append({"project_id": project_id, "name": project.name, "error": exc.detail})
                 continue
