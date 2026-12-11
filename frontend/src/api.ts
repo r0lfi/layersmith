@@ -524,6 +524,41 @@ export interface Settings {
   storage: { total: number; used: number; free: number };
 }
 
+export interface BuildProgress { stage: string; step: number | null; steps: number | null; last_line: string | null }
+
+export interface SecurityImage {
+  project_id: string; name: string; build_id: string; version: string; scan_id: string; finished_at: string | null;
+  critical: number; high: number; medium: number; low: number; unknown: number;
+  fixable_critical: number; fixable_high: number;
+  /** The previous release's critical + high, when it was scanned too. */
+  previous: { version: string; severe: number } | null;
+}
+
+export interface ActivityEvent {
+  kind: "build" | "release" | "failed" | "security" | "update";
+  at: string; title: string; status: string; link: string; build_id?: string;
+  number?: number; image_size?: number | null; reason?: string; error?: string | null;
+  duration_seconds?: number | null; critical?: number; high?: number; base_image?: string | null;
+}
+
+export interface StorageThresholds { warn: number; high: number; critical: number }
+
+export interface StorageCategory {
+  id: "archives" | "airgap" | "models" | "cache"; label: string;
+  /** null: too large to count on every refresh. */
+  bytes: number | null; path: string; on_volume: boolean; link: string | null;
+}
+
+export interface StorageSummary {
+  disk: { path: string; total: number; used: number; free: number } | null;
+  categories: StorageCategory[];
+  /** Used on the volume by anything else; null when a category could not be measured. */
+  other: number | null;
+  percent: number | null;
+  thresholds: StorageThresholds;
+  level: "ok" | "warn" | "high" | "critical" | null;
+}
+
 export interface Stats {
   projects: number;
   builds: number;
@@ -533,19 +568,25 @@ export interface Stats {
   by_status: Partial<Record<BuildStatus, number>>;
   queued: number;
   running: number;
-  active: Build[];
+  active: (Build & { progress?: BuildProgress })[];
   failed: Build[];
   recent: Build[];
   /** The newest ready build of each image: what is in use. */
   releases: Build[];
   security: {
-    scanned: number; unscanned: number; critical: number; high: number;
-    images: { project_id: string; name: string; build_id: string; version: string; critical: number; high: number; medium: number }[];
+    scanned: number; unscanned: number; in_use?: number; critical: number; high: number;
+    fixable?: { critical: number; high: number }; last_scan_at?: string | null;
+    images: SecurityImage[];
+    awaiting?: { project_id: string; name: string; build_id: string; version: string; state: string }[];
+    clean?: { project_id: string; name: string; build_id: string; version: string; finished_at: string | null;
+      critical: number; high: number; medium: number; low: number; unknown: number }[];
   };
   updates: { available: { project_id: string; name: string; base_image: string | null; checked_at: string | null }[];
     checked_at: string | null; checked: number };
   models: { count: number; bytes: number };
   disk: { path: string; total: number; used: number; free: number } | null;
+  storage?: StorageSummary;
+  activity?: ActivityEvent[];
 }
 
 /** A build in short, as the project list shows it. */
@@ -1077,9 +1118,12 @@ export const api = {
   checkUpdates: (projectIds: string[] = []) =>
     request<{ results: UpdateResult[]; updates: number }>("/updates/check",
       { method: "POST", body: JSON.stringify({ project_ids: projectIds }) }),
-  rebuildImages: (projectIds: string[]) =>
+  rebuildImages: (projectIds: string[], reason: "base_update" | "security" = "base_update") =>
     request<{ queued: Build[]; refused: { project_id: string; name?: string; error: string }[] }>("/updates/rebuild",
-      { method: "POST", body: JSON.stringify({ project_ids: projectIds }) }),
+      { method: "POST", body: JSON.stringify({ project_ids: projectIds, reason }) }),
+  storageThresholds: () => request<StorageThresholds>("/settings/storage-thresholds"),
+  updateStorageThresholds: (values: StorageThresholds) =>
+    request<StorageThresholds>("/settings/storage-thresholds", { method: "PUT", body: JSON.stringify(values) }),
 
   projects: () => request<Project[]>("/projects"),
   project: (id: string) => request<Project>(`/projects/${id}`),
@@ -1099,6 +1143,7 @@ export const api = {
     }),
 
   builds: (limit = 50) => request<Build[]>(`/builds?limit=${limit}`),
+  storedBuilds: () => request<Build[]>("/builds?stored=true&limit=2000"),
   build: (id: string) => request<Build>(`/builds/${id}`),
   startBuild: (projectId: string, version?: string) =>
     request<Build>(`/projects/${projectId}/builds`, {

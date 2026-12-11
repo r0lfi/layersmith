@@ -22,7 +22,8 @@ export default function Builds() {
   const refresh = useCallback(() => reload(), [reload]);
   usePoll(refresh, Boolean(data?.some((build) => isActive(build.status))));
   const [message, setMessage] = useState<{ error: boolean; text: string } | null>(null);
-  const [filter, setFilter] = useState<Filter>("all");
+  // The dashboard links here with ?filter=failed or ?filter=active.
+  const [filter, setFilter] = useState<Filter>(() => FILTERS.some((f) => f.id === params.get("filter")) ? params.get("filter") as Filter : "all");
   const [query, setQuery] = useState("");
   const selectedId = wide ? params.get("selected") : null;
   const done = (result: { error: boolean; text: string }) => {

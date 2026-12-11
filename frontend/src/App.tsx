@@ -13,13 +13,17 @@ import BuildDetail from "./pages/BuildDetail";
 const NewProject = lazy(() => import("./pages/NewProject"));
 const SettingsPage = lazy(() => import("./pages/Settings"));
 const Models = lazy(() => import("./pages/Models"));
+const SecurityPage = lazy(() => import("./pages/SecurityPage"));
+const StoragePage = lazy(() => import("./pages/StoragePage"));
 
 const NAV: { group?: string; to: string; label: string; icon: IconName; end?: boolean; count?: boolean }[] = [
   { to: "/", label: "Dashboard", icon: "dashboard", end: true },
   { group: "Build", to: "/projects", label: "Images", icon: "layers" },
   { to: "/projects/new", label: "New image", icon: "plus", end: true },
   { to: "/builds", label: "Builds", icon: "hammer", count: true },
-  { group: "Assets", to: "/models", label: "Models", icon: "model" },
+  { group: "Assets", to: "/security", label: "Security", icon: "shield" },
+  { to: "/models", label: "Models", icon: "model" },
+  { to: "/storage", label: "Storage", icon: "disk" },
   { group: "System", to: "/settings", label: "Settings", icon: "settings" },
 ];
 
@@ -29,6 +33,8 @@ function section(pathname: string): string | null {
   if (pathname.startsWith("/projects")) return "Images";
   if (pathname.startsWith("/builds")) return "Builds";
   if (pathname.startsWith("/models")) return "Models";
+  if (pathname.startsWith("/security")) return "Security";
+  if (pathname.startsWith("/storage")) return "Storage";
   if (pathname.startsWith("/settings")) return "Settings";
   return null;
 }
@@ -46,7 +52,7 @@ function useActivity() {
     const timer = setInterval(load, busy ? 5000 : 20000);
     return () => clearInterval(timer);
   }, [load, busy]);
-  return { stats, error };
+  return { stats, error, reload: load };
 }
 
 export default function App() {
@@ -54,7 +60,7 @@ export default function App() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem("layersmith.sidebar") === "collapsed");
   const [drawer, setDrawer] = useState(false);
   const [settings, setSettings] = useState<Settings | null>(null);
-  const { stats: activity, error: activityError } = useActivity();
+  const { stats: activity, error: activityError, reload: reloadActivity } = useActivity();
   const here = section(location.pathname);
   const active = activity?.active.length ?? 0;
 
@@ -148,6 +154,8 @@ export default function App() {
             <Route path="/builds" element={<Builds />} />
             <Route path="/builds/:id" element={<BuildDetail />} />
             <Route path="/models" element={<Models />} />
+            <Route path="/security" element={<SecurityPage stats={activity} error={activityError} />} />
+            <Route path="/storage" element={<StoragePage stats={activity} error={activityError} reload={reloadActivity} />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Empty icon="info">Page not found. <Link to="/">Go to the dashboard</Link>.</Empty>} />
           </Routes>

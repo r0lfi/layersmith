@@ -2,6 +2,12 @@
  *  Icons inherit the text colour. Decorative by default; pass `label` when an icon is the only content. */
 
 const PATHS = {
+  network: "M12 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM5 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM19 16a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM12 8v4M12 12l-5.6 4.5M12 12l5.6 4.5",
+  helm: "M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1",
+  gauge: "M4 17a8 8 0 1 1 16 0M12 17l4-5M6.5 13.5l1 .5M12 9v1M17.5 13.5l-1 .5",
+  trendUp: "M4 17l6-6 4 4 6-7M15 8h5v5",
+  trendDown: "M4 7l6 6 4-4 6 7M15 16h5v-5",
+  logs: "M5 5h14M5 9h14M5 13h9M5 17h11",
   dashboard: "M4 4h7v7H4zM13 4h7v4h-7zM13 10h7v10h-7zM4 13h7v7H4z",
   layers: "M12 3 3 7.5 12 12l9-4.5zM3 12l9 4.5 9-4.5M3 16.5 12 21l9-4.5",
   hammer: "M14.5 3.5 20 9l-2.5 2.5-5.5-5.5zM13.5 7.5 4 17l3 3 9.5-9.5",
