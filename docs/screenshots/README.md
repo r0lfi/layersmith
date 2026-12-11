@@ -4,7 +4,9 @@ Used by the project README.
 
 | File | Shows |
 | --- | --- |
-| `dashboard.png` | Dashboard: key figures, queue, failures, security, updates, releases, activity |
+| `dashboard.png` | Dashboard: key figures, quick build, build overview, image security, updates, activity, storage |
+| `security-overview.png` | Security page: images needing attention, fixable findings, trend, awaiting a scan |
+| `storage.png` | Storage page: data volume by category, warning thresholds, stored archives |
 | `create-image.png` | New image wizard, review step with the generated Containerfile |
 | `build.png` | A build page: identity and downloads beside the log/Containerfile |
 | `image-details.png` | An image: definition beside the Containerfile editor, versions |
@@ -19,12 +21,13 @@ Used by the project README.
 | `training-getting-started.png` | Getting started for the exact image: host directories and run commands |
 | `settings-security.png` | Settings -> Security: which scanner is in use and how old its data is |
 | `tui-projects.png` | Terminal client: Projects with the selected project's details and build log |
-| `tui-dashboard.png` | Terminal client: Dashboard with key figures, recent builds and server health |
+| `tui-dashboard.png` | Terminal client: Dashboard with key figures, recent builds, server health and what needs attention |
 
 Guidelines:
 
 - Crop to the LayerSmith window. No browser chrome, bookmarks, tabs or URL bar.
-- Use demo data. No internal hostnames, project names, IP addresses or paths.
+- Use demo data. No internal hostnames, project names, IP addresses or paths
+  (the Storage page shows the data directory: show `/var/lib/layersmith`).
 - Keep the dark theme, at a width around 1280–1600 px (phones: 390 px).
 - `training-build.png` and `training-getting-started.png` still show the
   0.8 design; retake them with a real training build.

@@ -265,6 +265,20 @@ as the value:
 
 ![Settings, Security](docs/screenshots/settings-security.png)
 
+**Security** gathers every image in use: critical and high findings, how
+many have a fix, scan coverage, the trend against the previous release, and
+Rescan or Rebuild in place. An image that was never scanned is listed as
+awaiting a scan, never as clean:
+
+![Security overview](docs/screenshots/security-overview.png)
+
+**Storage** shows what LayerSmith keeps on its data volume: image archives,
+air-gap bundles, models, the build workspace and the rest, against warning
+thresholds you set (80, 90 and 95 % by default). Reaching one only warns;
+archives are removed only by you:
+
+![Storage](docs/screenshots/storage.png)
+
 ## Templates for LLM training and fine-tuning
 
 This is part of LayerSmith, not a separate product or image: the same

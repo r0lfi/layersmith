@@ -3,6 +3,45 @@
 All notable changes to LayerSmith. Versions follow semantic versioning; the
 version of a build comes from its tag (docs/RELEASING.md).
 
+## 0.10.0 (2026-12-11)
+
+Full notes: [docs/releases/0.10.0.md](docs/releases/0.10.0.md).
+
+### Added
+- Dashboard redesign: Quick build directly under the key figures (all 13
+  templates as compact tiles, Import Dockerfile beside them), content-sized
+  column stacks (1 to 4 columns by width) with no empty space beside short
+  panels. Every key figure links to its page.
+- Build overview (replaces Build queue and Failed builds): running builds
+  with stage, Containerfile step, elapsed time and the live log.
+- Image security panel: critical and high with how many have a fix, scan
+  coverage, last scan, trend against the previous release, Rescan and
+  Rebuild in place. An unscanned image is never shown as clean.
+- One Activity list (replaces Recent releases and Recent activity) with
+  filters: all, builds, releases, failed, security, updates.
+- Storage by category (archives, air-gap bundles, models, build workspace,
+  other, free) with configurable warning thresholds (default 80/90/95 %,
+  `GET|PUT /api/settings/storage-thresholds`). Nothing is ever deleted
+  automatically.
+- Security page and Storage page (every stored archive, largest first).
+- `/api/stats`: `security.fixable`, `security.images[].previous`,
+  `active[].progress`, `activity`, `storage`; `/api/builds?stored=true`;
+  `POST /api/updates/rebuild` with `reason: "security"`.
+- Terminal dashboard: failed builds, disk level, fixable findings, the
+  running build's step, the same colours as the web.
+
+### Changed
+- Server image: base images pinned by digest, Python dependencies installed
+  from a hashed lock (`backend/requirements.lock`, `--require-hashes`),
+  buildx 0.39.1, fastapi 0.167.0, idna 3.22.
+
+### Fixed
+- The Settings page and the terminal dashboard could hang for minutes after
+  a restart on a busy host: the scanner version probe used the scan timeout
+  (600 s). It now has a 30 s limit, and the status is refreshed in the
+  background; a request waits at most 2 seconds.
+- Table cells no longer break words in the middle.
+
 ## 0.9.0 (2026-12-11)
 
 Full notes: [docs/releases/0.9.0.md](docs/releases/0.9.0.md).
