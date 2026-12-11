@@ -230,3 +230,72 @@ def test_scanner_endpoint_never_leaks_scanner_credentials(client):
     config.settings().scanner_options = {"token": "super-secret-token"}
     body = client.get("/api/scanner").text
     assert "super-secret-token" not in body
+
+
+# --- status without waiting -------------------------------------------------
+
+def test_scanner_status_never_holds_a_request(monkeypatch):
+    """A scanner that takes long to answer (a swapping host) does not hold /api/settings."""
+    import threading
+    import time
+
+    from layersmith import scanners
+
+    release = threading.Event()
+    calls = []
+
+    def slow_describe(settings):
+        calls.append(1)
+        release.wait(5)
+        return {"name": "trivy", "available": True, "detail": "trivy 0.77.0"}
+
+    monkeypatch.setattr(scanners, "describe", slow_describe)
+    settings = config.load()
+    started = time.monotonic()
+    first = scanners.describe_cached(settings, wait=0.2)
+    assert time.monotonic() - started < 2
+    assert first["checking"] is True and first["available"] is False
+    # A second request while the check runs starts no second check.
+    scanners.describe_cached(settings, wait=0.1)
+    assert len(calls) == 1
+    release.set()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        answer = scanners.describe_cached(settings, wait=0.5)
+        if not answer.get("checking"):
+            break
+        time.sleep(0.05)
+    assert answer["available"] is True and answer["detail"] == "trivy 0.77.0"
+
+
+def test_scanner_status_reports_a_failed_check(monkeypatch):
+    from layersmith import scanners
+
+    def broken(settings):
+        raise RuntimeError("socket gone")
+
+    monkeypatch.setattr(scanners, "describe", broken)
+    answer = scanners.describe_cached(config.load(), wait=2)
+    assert answer["available"] is False and answer["checking"] is False
+    assert "socket gone" in answer["detail"]
+
+
+def test_trivy_version_probe_uses_a_short_timeout(monkeypatch):
+    import subprocess
+
+    from layersmith.scanners import trivy
+
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen["timeout"] = kwargs.get("timeout")
+        raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+
+    monkeypatch.setattr(trivy.subprocess, "run", fake_run)
+    monkeypatch.setattr(trivy.TrivyScanner, "_use_container", lambda self: False)
+    trivy._VERSION_CACHE.clear()
+    scanner = trivy.TrivyScanner(config.load())
+    ok, detail = scanner.available()
+    assert ok is False
+    assert seen["timeout"] == trivy.PROBE_TIMEOUT
+    assert f"{trivy.PROBE_TIMEOUT} seconds" in detail

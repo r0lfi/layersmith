@@ -42,6 +42,8 @@ from layersmith.scanners.base import (
 
 #: `trivy version` answers by argv (image, runtime, mode); see _version_payload.
 VERSION_TTL = 60
+#: Seconds a `trivy version` probe may take before the scanner counts as unusable.
+PROBE_TIMEOUT = 30
 _VERSION_CACHE: dict[tuple, tuple[float, dict]] = {}
 _VERSION_LOCK = threading.Lock()
 
@@ -195,7 +197,9 @@ class TrivyScanner:
         except FileNotFoundError:
             raise ScannerUnavailable(f"{argv[0]} is not installed")
         except subprocess.TimeoutExpired:
-            raise ScannerError(f"Trivy timed out after {(timeout or self.timeout) // 60} minutes")
+            limit = timeout or self.timeout
+            raise ScannerError(f"Trivy timed out after {limit // 60} minutes" if limit >= 120
+                               else f"Trivy did not answer within {limit} seconds")
         if on_log:
             for line in (done.stderr or "").splitlines():
                 on_log(line)
@@ -205,8 +209,8 @@ class TrivyScanner:
         return done.stdout
 
     def _json(self, trivy_args: list[str], archive: Path | None = None,
-              on_log: LogSink | None = None) -> dict:
-        output = self._run(trivy_args, archive, on_log)
+              on_log: LogSink | None = None, timeout: int | None = None) -> dict:
+        output = self._run(trivy_args, archive, on_log, timeout)
         try:
             return json.loads(output or "{}")
         except ValueError:
@@ -252,7 +256,9 @@ class TrivyScanner:
             cached = _VERSION_CACHE.get(key)
             if cached and time.monotonic() - cached[0] < VERSION_TTL:
                 return cached[1]
-        payload = self._json(["version", "--format", "json"])
+        # A status question, not a scan: it gets PROBE_TIMEOUT, never the scan
+        # timeout, so a slow or swapping host cannot hold a request for minutes.
+        payload = self._json(["version", "--format", "json"], timeout=PROBE_TIMEOUT)
         with _VERSION_LOCK:
             _VERSION_CACHE[key] = (time.monotonic(), payload)
         return payload

@@ -509,6 +509,8 @@ export interface Settings {
     supported_kinds: string[];
     supports_sbom: boolean;
     scan_after_build: boolean;
+    /** The server is still checking the scanner in the background; ask again shortly. */
+    checking?: boolean;
     database: { version: string | null; updated_at: string | null; offline: boolean; detail: string };
     scanners: { name: string; available: boolean; detail: string }[];
   };

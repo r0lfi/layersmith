@@ -71,7 +71,7 @@ def get_settings(state=Depends(get_state)):
                           "available": available, "detail": detail,
                           "archive_format": backend.archive_format,
                           "runtimes": probe_all(app_settings)},
-        "scanner": scanners.describe(app_settings),
+        "scanner": scanners.describe_cached(app_settings),
         "paths": path_rows,
         "storage": {"total": usage.total, "used": usage.used, "free": usage.free},
         # What the server refuses, so a remote client can say so before it

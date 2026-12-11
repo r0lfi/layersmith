@@ -170,7 +170,8 @@ class DashboardView(View):
         backend = settings.get("build_backend") or {}
         scanner = settings.get("scanner") or {}
         storage = settings.get("storage") or {}
-        scanner_text = (badge(self.app, "Not configured", "warn") if scanner.get("name") == "none" else
+        scanner_text = (badge(self.app, "Checking", "muted") if scanner.get("checking") else
+                        badge(self.app, "Not configured", "warn") if scanner.get("name") == "none" else
                         badge(self.app, f"{clean(scanner.get('name'))} available", "ok")
                         if scanner.get("available") else badge(self.app, "Unavailable", "bad"))
         self.query_one("#server-facts", Static).update(facts([

@@ -19,6 +19,9 @@ from layersmith.scanners.base import (  # noqa: F401
     INPUT_IMAGE_ARCHIVE, INPUT_IMAGE_REFERENCE, MISCONFIGURATION, SECRET, SEVERITIES, VULNERABILITY,
     DatabaseInfo, Finding, SbomResult, ScanResult, ScannerBackend, ScannerError, ScannerUnavailable,
 )
+import threading
+import time
+
 from layersmith.scanners.none import NoneScanner
 from layersmith.scanners.trivy import TrivyScanner
 
@@ -86,6 +89,67 @@ def describe(settings) -> dict:
         },
         "scanners": probe_all(settings),
     }
+
+
+#: How long a status snapshot is served before it is refreshed in the background,
+#: and how long a request waits for a refresh before it gets the older snapshot.
+STATUS_TTL = 60
+STATUS_WAIT = 2.0
+_status_lock = threading.Lock()
+_status: dict[tuple, dict] = {}  # key -> {"at": monotonic, "value": dict | None, "thread": Thread | None}
+
+
+def _status_key(settings) -> tuple:
+    return (getattr(settings, "scanner", None), getattr(settings, "scanner_timeout", None),
+            tuple(sorted((getattr(settings, "scanner_options", None) or {}).items())))
+
+
+def describe_cached(settings, wait: float = STATUS_WAIT) -> dict:
+    """describe(), without ever holding a request for the scanner.
+
+    Probing a scanner can mean starting a container, which on a busy host takes
+    long. The status is refreshed in a background thread; a request waits at
+    most `wait` seconds for it and otherwise gets the previous snapshot, or,
+    before the first one exists, a status that says the check is still running.
+    """
+    key = _status_key(settings)
+    with _status_lock:
+        entry = _status.setdefault(key, {"at": 0.0, "value": None, "thread": None})
+        stale = time.monotonic() - entry["at"] >= STATUS_TTL
+        if stale and not (entry["thread"] and entry["thread"].is_alive()):
+            def refresh():
+                try:
+                    value = describe(settings)
+                except Exception as exc:  # noqa: BLE001 - a status page must not fail
+                    value = {**_checking(settings), "checking": False, "detail": f"Scanner check failed: {exc}"}
+                with _status_lock:
+                    entry.update(at=time.monotonic(), value=value)
+            entry["thread"] = threading.Thread(target=refresh, name="scanner-status", daemon=True)
+            entry["thread"].start()
+        thread, value = entry["thread"], entry["value"]
+    if stale and thread is not None:
+        thread.join(wait)
+        with _status_lock:
+            value = entry["value"] or value
+    return value if value is not None else _checking(settings)
+
+
+def _checking(settings) -> dict:
+    selection = (getattr(settings, "scanner", None) or "auto").lower()
+    return {
+        "name": selection if selection in SCANNERS else "none", "selection": selection,
+        "available": False, "checking": True,
+        "detail": "Checking the scanner; this page updates when the check is done.",
+        "version": "", "supported_kinds": [], "supports_sbom": False, "scan_after_build": False,
+        "database": {"version": None, "updated_at": None, "offline": False, "detail": ""},
+        "scanners": [],
+    }
+
+
+def forget_status() -> None:
+    """Drop every snapshot (tests, and after a scan updated the database)."""
+    with _status_lock:
+        _status.clear()
 
 
 def airgap_components() -> dict[str, dict]:

@@ -14,6 +14,14 @@ export default function SettingsPage() {
     if (data) setEdits(Object.fromEntries(data.paths.map((row) => [row.field, row.path])));
   }, [data]);
 
+  // The scanner is checked in the background; ask again until the answer is in.
+  const checking = !!data?.scanner.checking;
+  useEffect(() => {
+    if (!checking) return;
+    const timer = window.setTimeout(reload, 3000);
+    return () => window.clearTimeout(timer);
+  }, [checking, data, reload]);
+
   if (error) return <Banner>{error}</Banner>;
   if (loading && !data) return <PageSkeleton />;
   if (!data) return null;
@@ -94,7 +102,9 @@ export default function SettingsPage() {
       </Card>
 
       <Card title="Security">
-        {data.scanner.available ? (
+        {data.scanner.checking ? (
+          <Banner kind="info">{data.scanner.detail}</Banner>
+        ) : data.scanner.available ? (
           <Banner kind="info">
             Scanning with <strong>{data.scanner.name}</strong>
             {data.scanner.version && <> {data.scanner.version}</>}.{" "}
