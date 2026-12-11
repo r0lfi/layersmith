@@ -19,7 +19,7 @@ from textual.widgets import Button, DataTable, Input, Label, ProgressBar, RichLo
 from layersmith_client import ops
 from layersmith_client.api import ClientError
 from layersmith_client.text import BUILD_TONE, clean, format_bytes
-from layersmith_client.tui.theme import STYLE, PALETTE, TONE_COLOUR, log_line, safe
+from layersmith_client.tui.theme import STYLE, PALETTE, TONE_COLOUR, log_line, safe, tone_style
 
 
 def facts(rows: list[tuple[str, object]], label_style: str = PALETTE["muted"]) -> Table:
@@ -215,10 +215,11 @@ class StatTile(Static):
         self.label = label
         self.show("-")
 
-    def show(self, value: object, note: str = "") -> None:
+    def show(self, value: object, note: str = "", tone: str | None = None) -> None:
+        """`tone` (ok, warn, bad, info) colours the value only when it is a status, as on the web dashboard."""
         text = Text(self.label, style=PALETTE["muted"])
         text.append("\n")
-        text.append(clean(value), style=f"bold {PALETTE['text']}")
+        text.append(clean(value), style=tone_style(tone) if tone else f"bold {PALETTE['text']}")
         if note:
             text.append(f"  {note}", style=PALETTE["muted"])
         self.update(text)

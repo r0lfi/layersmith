@@ -104,15 +104,16 @@ class DashboardView(View):
         with Horizontal(classes="stats"):
             yield StatTile("Images", id="stat-projects")
             yield StatTile("Building", id="stat-builds")
+            yield StatTile("Failed", id="stat-failed")
             yield StatTile("Crit / high", id="stat-images")
             yield StatTile("Updates", id="stat-updates")
-            yield StatTile("Stored archives", id="stat-storage", classes="last")
+            yield StatTile("Disk used", id="stat-storage", classes="last")
         with Horizontal(classes="dashboard-row"):
             yield Panel(new_table("Build", "Project", "Version", "Status", "Started", "Size", id="recent"),
                         title="Recent builds", id="recent-panel")
             with Vertical(classes="side-column"):
                 yield Panel(Static("", id="server-facts"), title="Server health", id="health-panel")
-                yield Panel(Static("", id="activity"), title="Activity", id="activity-panel")
+                yield Panel(Static("", id="activity"), title="Needs attention", id="activity-panel")
         yield LogPanel(id="dashboard-log", title="Log")
 
     def on_mount(self) -> None:
@@ -130,14 +131,25 @@ class DashboardView(View):
         stats, settings = data
         security = stats.get("security") or {}
         updates = stats.get("updates") or {}
+        # The same figures and colours as the web dashboard: a colour only when the value is a status,
+        # and an image that was never scanned is unknown, not clean.
+        failed = (stats.get("by_status") or {}).get("failed", 0)
+        severe = security.get("critical", 0) + security.get("high", 0)
+        store = stats.get("storage") or {}
+        level = store.get("level")
         self.query_one("#stat-projects", StatTile).show(stats["projects"])
-        self.query_one("#stat-builds", StatTile).show(
-            stats.get("running", 0) + stats.get("queued", 0) if "queued" in stats else "N/A")
+        running = stats.get("running", 0) + stats.get("queued", 0) if "queued" in stats else "N/A"
+        self.query_one("#stat-builds", StatTile).show(running, tone="active" if running not in (0, "N/A") else None)
+        self.query_one("#stat-failed", StatTile).show(failed, tone="bad" if failed else None)
         self.query_one("#stat-images", StatTile).show(
-            f"{security.get('critical', 0)}/{security.get('high', 0)}" if security else "N/A")
+            f"{security.get('critical', 0)}/{security.get('high', 0)}" if security.get("scanned") else "N/A",
+            tone=None if not security.get("scanned") else "bad" if severe else "warn" if security.get("unscanned") else "ok")
         self.query_one("#stat-updates", StatTile).show(
-            (len(updates.get("available") or []) if updates.get("checked") else "-") if updates else "N/A")
-        self.query_one("#stat-storage", StatTile).show(format_bytes(stats["storage_bytes"]))
+            (len(updates.get("available") or []) if updates.get("checked") else "-") if updates else "N/A",
+            tone="warn" if updates.get("available") else None)
+        self.query_one("#stat-storage", StatTile).show(
+            f"{round(store['percent'])} %" if store.get("percent") is not None else format_bytes(stats["storage_bytes"]),
+            tone={"warn": "warn", "high": "bad", "critical": "bad"}.get(level or ""))
         table = self.query_one("#recent", LsTable)
         selected = table.selected_key()
         table.clear()
@@ -169,6 +181,8 @@ class DashboardView(View):
             ("Scanner", scanner_text),
             ("Storage free", f"{format_bytes(storage.get('free'))} of {format_bytes(storage.get('total'))}"),
             ("Unscanned", security.get("unscanned", "N/A") if security else "N/A"),
+            ("With a fix", f"{security['fixable']['critical']} critical, {security['fixable']['high']} high"
+             if security.get("fixable") else "N/A"),
             ("Running / queued", f"{stats.get('running', 0)} / {stats.get('queued', 0)}" if "queued" in stats else "N/A"),
             ("Base updates", "not checked yet (Projects, u)" if updates and not updates.get("checked")
              else f"{len(updates.get('available') or [])} of {updates.get('checked')} checked" if updates else "N/A"),
@@ -177,13 +191,15 @@ class DashboardView(View):
             ("Namespace", settings.get("default_namespace")),
         ]))
         queue = stats.get("active") or active
-        failed = stats.get("failed") or []
+        failed_builds = stats.get("failed") or []
         available = updates.get("available") or []
-        if queue or failed or available:
+        if queue or failed_builds or available:
             activity = Table.grid(padding=(0, 1))
             for build in queue:
-                activity.add_row(build_status_cell(self.app, build["status"]), safe(build_label(build)))
-            for build in failed[:3]:
+                step = (build.get("progress") or {})
+                where = f"  step {step['step']}/{step['steps']}" if step.get("step") and step.get("steps") else ""
+                activity.add_row(build_status_cell(self.app, build["status"]), safe(build_label(build) + where))
+            for build in failed_builds[:3]:
                 activity.add_row(build_status_cell(self.app, build["status"]), safe(build_label(build)))
             for item in available[:3]:
                 activity.add_row(badge(self.app, "UPDATE", "warn"),

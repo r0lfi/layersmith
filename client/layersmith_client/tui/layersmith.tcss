@@ -131,7 +131,7 @@ LayerSmithApp.medium .pane-hint, LayerSmithApp.compact .pane-hint { display: blo
 }
 .stat.last { margin-right: 0; }
 LayerSmithApp.compact .stats { margin-bottom: 0; }
-LayerSmithApp.compact #stat-storage { display: none; }
+LayerSmithApp.compact #stat-storage, LayerSmithApp.compact #stat-failed { display: none; }
 LayerSmithApp.compact .stat { margin-right: 0; padding: 0 1; }
 
 .dashboard-row { height: auto; margin-bottom: 1; }
