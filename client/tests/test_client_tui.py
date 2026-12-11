@@ -24,9 +24,16 @@ def drive(cfg, scenario, size=(140, 40)):
 
 
 async def settle(pilot, rounds=6):
+    from textual.worker import WorkerCancelled
+
     for _ in range(rounds):
         await pilot.pause(0.1)
-        await pilot.app.workers.wait_for_complete()
+        try:
+            await pilot.app.workers.wait_for_complete()
+        except WorkerCancelled:
+            # An exclusive worker group cancels a request a newer one replaced
+            # (the app's intended behaviour); keep waiting for the newer one.
+            pass
     await pilot.pause(0.1)
 
 
